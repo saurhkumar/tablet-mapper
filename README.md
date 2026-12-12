@@ -69,7 +69,39 @@ Tested on:
 
 Got it working on another tablet? Please open an issue or pull request to add it to this list.
 
-### Am I on X11 or Wayland?
+## Install
+
+Pick your system. Downloads are on the **[Releases page](../../releases)**.
+
+| 🐧 [Linux](#linux) | 🪟 [Windows](#windows) | 🍎 [macOS](#macos) |
+|---|---|---|
+
+### Linux
+
+1. Download `tablet-mapper_<version>_amd64.deb` (Ubuntu, Debian, Mint, Pop!_OS) and run:
+
+   ```sh
+   sudo apt install ./tablet-mapper_<version>_amd64.deb
+   ```
+
+2. Open **Tablet Mapper** from your applications menu.
+
+<details>
+<summary><b>Other Linux distributions, or no sudo</b></summary>
+
+```sh
+tar xzf tablet-mapper-<version>-linux-x86_64.tar.gz
+cd tablet-mapper-<version>-linux-x86_64
+./install.sh
+```
+
+This installs to `~/.local/bin` and adds a menu entry. To remove it, run `./install.sh --uninstall`.
+To skip installing, run the program directly: `./tablet-mapper`.
+
+</details>
+
+<details>
+<summary><b>Pen not mapping? Check X11 or Wayland</b></summary>
 
 Run this in a terminal:
 
@@ -77,33 +109,11 @@ Run this in a terminal:
 echo $XDG_SESSION_TYPE
 ```
 
-If it prints `wayland`, either install [OpenTabletDriver] (Tablet Mapper then uses
-it automatically), or, on Ubuntu, log out, click the gear icon ⚙ on the login
-screen, and choose **"Ubuntu on Xorg"**.
+If it prints `x11`, you're all set. If it prints `wayland`, either install
+[OpenTabletDriver] (Tablet Mapper then uses it automatically), or, on Ubuntu, log
+out, click the gear icon ⚙ on the login screen, and choose **"Ubuntu on Xorg"**.
 
-## Install
-
-Download the latest release from the **[Releases page](../../releases)**.
-
-### Option 1: `.deb` package (Ubuntu, Debian, Mint, Pop!_OS)
-
-```sh
-sudo apt install ./tablet-mapper_0.1.0_amd64.deb
-```
-
-Then open **Tablet Mapper** from your applications menu.
-
-### Option 2: any Linux (no sudo needed)
-
-```sh
-tar xzf tablet-mapper-0.1.0-linux-x86_64.tar.gz
-cd tablet-mapper-0.1.0-linux-x86_64
-./install.sh
-```
-
-This installs to `~/.local/bin` and adds a menu entry. To remove it, run `./install.sh --uninstall`.
-
-If you'd rather not install anything, just run the program directly: `./tablet-mapper`.
+</details>
 
 ### Windows
 
@@ -112,9 +122,14 @@ If you'd rather not install anything, just run the program directly: `./tablet-m
 2. Download `tablet-mapper-<version>-windows-x86_64.zip`, unzip it, and run
    `tablet-mapper.exe`.
 
-The program isn't code-signed, because signing certificates cost money. Windows
-SmartScreen may therefore say "Windows protected your PC". Click **More info → Run
-anyway**. To confirm the file is genuine, see [Security](#security).
+<details>
+<summary><b>"Windows protected your PC" warning</b></summary>
+
+The program isn't code-signed, because signing certificates cost money, so
+SmartScreen may warn you. Click **More info → Run anyway**. To confirm the file is
+genuine, see [Security](#security).
+
+</details>
 
 ### macOS
 
@@ -122,12 +137,21 @@ anyway**. To confirm the file is genuine, see [Security](#security).
    your pen moves the cursor.
 2. Download `tablet-mapper-<version>-macos-universal.zip`, unzip it, and move
    **Tablet Mapper.app** to *Applications*.
+3. The first time, **right-click the app → Open → Open**.
 
-The app isn't notarized by Apple, which needs a paid developer account. The first
-time, **right-click the app → Open → Open**. If macOS says the app "is damaged",
-run `xattr -dr com.apple.quarantine "/Applications/Tablet Mapper.app"` once.
+<details>
+<summary><b>"App is damaged" or "can't be opened"</b></summary>
 
-### OpenTabletDriver in an unusual place
+The app isn't notarized by Apple, which needs a paid developer account. Run this
+once:
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/Tablet Mapper.app"
+```
+
+</details>
+
+### OpenTabletDriver not found?
 
 Tablet Mapper looks for OpenTabletDriver's console program
 (`OpenTabletDriver.Console`) on your `PATH` and in the usual install folders. If it
@@ -197,12 +221,12 @@ Linux resets the tablet when it reconnects. Click **Apply** again, or run
 `tablet-mapper --apply-saved`. Automatic re-apply on reconnect is planned.
 
 **Nothing happens when I click Apply (Linux)**
-You are probably in a Wayland session. See [Am I on X11 or Wayland?](#am-i-on-x11-or-wayland).
+You are probably in a Wayland session. See [Pen not mapping? Check X11 or Wayland](#linux).
 
 **"OpenTabletDriver was not found" or "is installed but not running"**
 Start OpenTabletDriver first: its background service must be running. If it's
 installed somewhere unusual, set `TABLET_MAPPER_OTD`. See
-[OpenTabletDriver in an unusual place](#opentabletdriver-in-an-unusual-place).
+[OpenTabletDriver not found?](#opentabletdriver-not-found).
 
 **A newly plugged-in tablet doesn't appear (OpenTabletDriver)**
 Click **Refresh**. With OpenTabletDriver, the list isn't updated automatically.
