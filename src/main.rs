@@ -124,8 +124,17 @@ fn identify() -> Result<(), String> {
 fn apply_saved() -> Result<(), String> {
     let b = backend::open()?;
     warn_if_wayland(b.as_ref());
-    println!("{}", actions::apply(b.as_ref(), &Config::load())?);
-    Ok(())
+    let mut failed = false;
+    for result in actions::apply_saved(b.as_ref(), &Config::load())? {
+        match result {
+            Ok(msg) => println!("{msg}"),
+            Err(e) => {
+                eprintln!("tablet-mapper: {e}");
+                failed = true;
+            }
+        }
+    }
+    if failed { Err("some tablets could not be mapped".into()) } else { Ok(()) }
 }
 
 fn map(args: &[String]) -> Result<(), String> {
@@ -144,10 +153,13 @@ fn map(args: &[String]) -> Result<(), String> {
     let target = target.ok_or("--map needs a target: all, a monitor name, or a number")?;
     let b = backend::open()?;
     warn_if_wayland(b.as_ref());
-    cfg.target = actions::parse_target(&target, &b.monitors()?)?;
+    let target = actions::parse_target(&target, &b.monitors()?)?;
     // Store the exact tablet name, so --apply-saved finds it again.
     let tablets = b.tablets()?;
-    cfg.tablet = Some(actions::find_tablet(&tablets, cfg.tablet.as_deref())?.name.clone());
+    let name = actions::find_tablet(&tablets, cfg.tablet.as_deref())?.name.clone();
+    cfg.tablet = Some(name.clone());
+    cfg.target = target.clone();
     println!("{}", actions::apply(b.as_ref(), &cfg)?);
+    cfg.remember(&name, target);
     cfg.save()
 }

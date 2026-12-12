@@ -1,5 +1,6 @@
 //! Saved settings (~/.config/tablet-mapper/config.json) and login autostart.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
@@ -17,25 +18,51 @@ pub enum Target {
     Monitor(String),
 }
 
+/// A page of the window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tab {
+    /// Pick a tablet and where it points.
+    #[default]
+    Map,
+    /// The monitor layout, for checking.
+    Screens,
+    /// Look, startup, driver, about.
+    Settings,
+}
+
 /// Everything remembered between runs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     /// Tablet to map, by display name. `None` = the first tablet found.
     pub tablet: Option<String>,
-    /// Where to map it.
+    /// Where to map it: the choice being edited, and the fallback for
+    /// tablets without a remembered choice of their own.
     pub target: Target,
+    /// Where each tablet was last mapped, by tablet name.
+    pub targets: BTreeMap<String, Target>,
     /// Avoid stretching: keep the tablet's shape matching the screen's.
     pub keep_aspect: bool,
     /// Light, dark, or follow the desktop.
     pub theme: ThemeChoice,
     /// Accent colour for the window and the on-screen markers.
     pub accent: Accent,
+    /// Page the window was last showing.
+    pub tab: Tab,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { tablet: None, target: Target::All, keep_aspect: true, theme: ThemeChoice::System, accent: Accent::Sage }
+        Self {
+            tablet: None,
+            target: Target::All,
+            targets: BTreeMap::new(),
+            keep_aspect: true,
+            theme: ThemeChoice::System,
+            accent: Accent::Sage,
+            tab: Tab::Map,
+        }
     }
 }
 
@@ -71,10 +98,22 @@ impl Config {
         fs::read_to_string(config_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
     }
 
-    /// Save only the look (theme, accent), keeping the saved mapping as it is
-    /// on disk: unapplied monitor choices in the window must not leak into it.
-    pub fn save_appearance(&self) -> Result<(), String> {
-        Config { theme: self.theme, accent: self.accent, ..Config::load() }.save()
+    /// Where `tablet` should point: its own remembered choice, else the last one used.
+    pub fn target_for(&self, tablet: &str) -> Target {
+        self.targets.get(tablet).cloned().unwrap_or_else(|| self.target.clone())
+    }
+
+    /// Remember that `tablet` now points at `target`.
+    pub fn remember(&mut self, tablet: &str, target: Target) {
+        self.tablet = Some(tablet.to_string());
+        self.targets.insert(tablet.to_string(), target.clone());
+        self.target = target;
+    }
+
+    /// Save only window preferences (theme, accent, tab), keeping the saved
+    /// mapping as it is on disk: unapplied choices must not leak into it.
+    pub fn save_ui_prefs(&self) -> Result<(), String> {
+        Config { theme: self.theme, accent: self.accent, tab: self.tab, ..Config::load() }.save()
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -237,9 +276,32 @@ mod tests {
             keep_aspect: false,
             theme: ThemeChoice::Dark,
             accent: Accent::Dusk,
+            targets: BTreeMap::from([("Wacom One".into(), Target::Monitor("DP-4".into()))]),
+            tab: Tab::Screens,
         };
         let json = serde_json::to_string(&c).unwrap();
         assert_eq!(serde_json::from_str::<Config>(&json).unwrap(), c);
+    }
+
+    #[test]
+    fn each_tablet_remembers_its_own_target() {
+        let mut c = Config::default();
+        c.remember("Wacom", Target::Monitor("HDMI-0".into()));
+        c.remember("Huion", Target::Monitor("DP-4".into()));
+        assert_eq!(c.target_for("Wacom"), Target::Monitor("HDMI-0".into()));
+        assert_eq!(c.target_for("Huion"), Target::Monitor("DP-4".into()));
+        // A new tablet starts from the last choice.
+        assert_eq!(c.target_for("XP-Pen"), Target::Monitor("DP-4".into()));
+    }
+
+    #[test]
+    fn old_config_files_still_load() {
+        let c: Config = serde_json::from_str(
+            r#"{"tablet":"Wacom One","target":{"kind":"monitor","name":"DP-4"},"keep_aspect":false}"#,
+        )
+        .unwrap();
+        assert_eq!(c.target_for("Wacom One"), Target::Monitor("DP-4".into()));
+        assert_eq!(c.tab, Tab::Map);
     }
 
     #[test]

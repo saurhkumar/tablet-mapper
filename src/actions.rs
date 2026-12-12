@@ -87,14 +87,35 @@ fn target_rect(backend: &dyn Backend, monitors: &[Monitor], target: &Target) -> 
     }
 }
 
-/// Apply `cfg` and return a short message saying what was done.
+/// Apply `cfg.target` to `cfg.tablet` and return a short message saying what was done.
 pub fn apply(backend: &dyn Backend, cfg: &Config) -> Result<String> {
     let tablets = backend.tablets()?;
     let tablet = find_tablet(&tablets, cfg.tablet.as_deref())?;
+    apply_one(backend, tablet, &cfg.target, cfg.keep_aspect)
+}
+
+/// Re-apply every connected tablet's remembered target (used at login).
+/// Older settings files without per-tablet memory apply the single saved choice.
+pub fn apply_saved(backend: &dyn Backend, cfg: &Config) -> Result<Vec<Result<String>>> {
+    if cfg.targets.is_empty() {
+        return Ok(vec![apply(backend, cfg)]);
+    }
+    let tablets = backend.tablets()?;
+    let results: Vec<Result<String>> = tablets
+        .iter()
+        .filter_map(|t| cfg.targets.get(&t.name).map(|target| apply_one(backend, t, target, cfg.keep_aspect)))
+        .collect();
+    if results.is_empty() {
+        return Err("None of the remembered tablets is connected.".into());
+    }
+    Ok(results)
+}
+
+fn apply_one(backend: &dyn Backend, tablet: &Tablet, target: &Target, keep_aspect: bool) -> Result<String> {
     let monitors = backend.monitors()?;
-    let rect = target_rect(backend, &monitors, &cfg.target)?;
-    backend.map_tablet(tablet, rect, cfg.keep_aspect)?;
-    let where_ = match &cfg.target {
+    let rect = target_rect(backend, &monitors, target)?;
+    backend.map_tablet(tablet, rect, keep_aspect)?;
+    let where_ = match target {
         Target::All => "all monitors".to_string(),
         Target::Monitor(name) => name.clone(),
     };

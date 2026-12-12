@@ -1,12 +1,15 @@
-//! The window: pick a tablet, click a monitor (or "All monitors"), Apply.
-
-use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Sense, Stroke, StrokeKind, Vec2};
+//! The window: three tabs.
+//! - Map: pick a tablet and where it points, then Apply (pinned at the bottom).
+//! - Screens: the monitor layout and details, for checking which is which.
+//! - Settings: look, startup, which driver is used, about.
 
 use std::time::{Duration, Instant};
 
+use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Key, Sense, Stroke, StrokeKind, Vec2};
+
 use crate::actions::{self, MappedTo};
 use crate::backend::{self, Backend, Monitor, MonitorMark, Tablet};
-use crate::config::{self, Config, Target};
+use crate::config::{self, Config, Tab, Target};
 use crate::icon;
 use crate::mapping::Rect;
 use crate::theme::{self, Accent, ThemeChoice};
@@ -15,49 +18,32 @@ use crate::theme::{self, Accent, ThemeChoice};
 const THEME_RECHECK: Duration = Duration::from_secs(3);
 /// How often to look for tablets / monitors being plugged in or out.
 const RESCAN: Duration = Duration::from_secs(2);
-/// Tallest the monitor layout drawing may be, in points.
-const LAYOUT_MAX_H: f32 = 180.0;
+/// How long an info message stays (errors stay until dismissed).
+const MESSAGE_TIME: Duration = Duration::from_secs(5);
+/// Tallest the monitor drawing may be, in points: Map tab, Screens tab.
+const LAYOUT_MAX_H: [f32; 2] = [170.0, 230.0];
 /// Window icon size, in pixels.
 const ICON_SIZE: u32 = 128;
+/// Project page, shown in About.
+const HOMEPAGE: &str = "https://github.com/saurhkumar/tablet-mapper";
 
 /// What the pointer is over this frame, to mark on the real screens.
 #[derive(Clone, Copy, PartialEq)]
 enum Hover {
     /// One monitor, by index in `App::monitors`.
     Monitor(usize),
-    /// The "All monitors" choice.
+    /// The "All monitors" frame.
     All,
 }
 
-/// Message shown at the bottom of the window.
+/// Message shown in the footer.
 struct Status {
     /// The text.
     text: String,
-    /// Whether to show it as an error (red).
+    /// Errors are red and stay until dismissed; info fades after a while.
     is_error: bool,
-}
-
-pub struct App {
-    /// Connection to the display system; `None` if it could not be opened.
-    backend: Option<Box<dyn Backend>>,
-    /// Tablets found at the last refresh.
-    tablets: Vec<Tablet>,
-    /// Where each tablet in `tablets` points right now (same order).
-    mapped: Vec<MappedTo>,
-    /// When tablets and monitors were last scanned.
-    scanned_at: Instant,
-    /// Monitors found at the last refresh, left to right.
-    monitors: Vec<Monitor>,
-    /// Size of the whole desktop at the last refresh.
-    desktop: Rect,
-    /// Current choices (saved on Apply).
-    cfg: Config,
-    /// Whether "re-apply at login" is on.
-    autostart: bool,
-    /// Bottom-line message.
-    status: Status,
-    /// Look currently applied to the window.
-    look: Look,
+    /// When it was set.
+    at: Instant,
 }
 
 /// The resolved look of the window.
@@ -73,13 +59,42 @@ struct Look {
     checked_at: Option<Instant>,
 }
 
+pub struct App {
+    /// Connection to the display system; `None` if it could not be opened.
+    backend: Option<Box<dyn Backend>>,
+    /// Why the backend could not be opened, for the Settings tab.
+    backend_error: Option<String>,
+    /// Last error from talking to the backend, `None` when the last scan worked.
+    scan_error: Option<String>,
+    /// Tablets found at the last refresh.
+    tablets: Vec<Tablet>,
+    /// Where each tablet in `tablets` points right now (same order).
+    mapped: Vec<MappedTo>,
+    /// When tablets and monitors were last scanned.
+    scanned_at: Instant,
+    /// Monitors found at the last refresh, left to right.
+    monitors: Vec<Monitor>,
+    /// Size of the whole desktop at the last refresh.
+    desktop: Rect,
+    /// Current choices (the mapping part is saved on Apply).
+    cfg: Config,
+    /// Whether "re-apply at login" is on.
+    autostart: bool,
+    /// Footer message.
+    status: Status,
+    /// Look currently applied to the window.
+    look: Look,
+    /// App icon for the header, uploaded on first use.
+    logo: Option<egui::TextureHandle>,
+}
+
 pub fn run() -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Tablet Mapper")
             .with_app_id("tablet-mapper")
-            .with_inner_size([580.0, 700.0])
-            .with_min_inner_size([440.0, 420.0])
+            .with_inner_size([660.0, 600.0])
+            .with_min_inner_size([520.0, 480.0])
             .with_icon(egui::IconData { rgba: icon::rgba(ICON_SIZE), width: ICON_SIZE, height: ICON_SIZE }),
         ..Default::default()
     };
@@ -90,6 +105,8 @@ impl App {
     fn new() -> Self {
         let mut app = Self {
             backend: None,
+            backend_error: None,
+            scan_error: None,
             tablets: Vec::new(),
             mapped: Vec::new(),
             scanned_at: Instant::now(),
@@ -97,26 +114,39 @@ impl App {
             desktop: Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 },
             cfg: Config::load(),
             autostart: config::autostart_enabled(),
-            status: Status { text: String::new(), is_error: false },
+            status: Status { text: String::new(), is_error: false, at: Instant::now() },
             look: Look { dark: true, accent: Accent::Sage, applied: false, checked_at: None },
+            logo: None,
         };
+        if let Some(name) = app.cfg.tablet.clone() {
+            app.cfg.target = app.cfg.target_for(&name);
+        }
         match backend::open() {
             Ok(b) => {
                 app.backend = Some(b);
                 app.refresh(true);
             }
-            Err(e) => app.set_error(e),
+            Err(e) => {
+                app.backend_error = Some(e.clone());
+                app.set_error(e);
+            }
         }
         app
     }
 
     fn set_info(&mut self, text: impl Into<String>) {
-        self.status = Status { text: text.into(), is_error: false };
+        self.status = Status { text: text.into(), is_error: false, at: Instant::now() };
     }
 
     fn set_error(&mut self, text: impl Into<String>) {
-        self.status = Status { text: text.into(), is_error: true };
+        self.status = Status { text: text.into(), is_error: true, at: Instant::now() };
     }
+
+    fn can_mark(&self) -> bool {
+        self.backend.as_ref().is_some_and(|b| b.can_mark_screens())
+    }
+
+    // ---------------------------------------------------------------- data
 
     /// Re-detect tablets and monitors. With `announce`, always report what was
     /// found; otherwise only report plug / unplug changes.
@@ -126,8 +156,12 @@ impl App {
         let found = (|| Ok::<_, String>((b.tablets()?, b.monitors()?, b.desktop()?)))();
         let (tablets, monitors, desktop) = match found {
             Ok(f) => f,
-            Err(e) => return self.set_error(e),
+            Err(e) => {
+                self.scan_error = Some(e.clone());
+                return self.set_error(e);
+            }
         };
+        self.scan_error = None;
         let mapped =
             tablets.iter().map(|t| actions::describe_mapping(b.mapped_region(t), desktop, &monitors)).collect();
         let names = |ts: &[Tablet]| ts.iter().map(|t| t.name.clone()).collect::<Vec<_>>();
@@ -158,228 +192,41 @@ impl App {
         self.mapped = mapped;
         self.monitors = monitors;
         self.desktop = desktop;
-        // Forget a saved monitor that is no longer connected.
+        if self.cfg.tablet.as_ref().is_none_or(|n| !self.tablets.iter().any(|t| &t.name == n))
+            && let Some(first) = self.tablets.first().map(|t| t.name.clone())
+        {
+            self.select_tablet(first);
+        }
+        // Forget a monitor that is no longer connected.
         if let Target::Monitor(name) = &self.cfg.target
             && !self.monitors.iter().any(|m| &m.name == name)
         {
             self.cfg.target = Target::All;
-        }
-        if self.cfg.tablet.as_ref().is_none_or(|n| !self.tablets.iter().any(|t| &t.name == n)) {
-            self.cfg.tablet = self.tablets.first().map(|t| t.name.clone());
         }
         if let Some(m) = message {
             self.set_info(m);
         }
     }
 
+    /// Switch to `name`, loading the monitor it remembers.
+    fn select_tablet(&mut self, name: String) {
+        self.cfg.target = self.cfg.target_for(&name);
+        self.cfg.tablet = Some(name);
+    }
+
     fn apply(&mut self) {
         let Some(b) = &self.backend else { return };
-        let result = actions::apply(b.as_ref(), &self.cfg).and_then(|msg| self.cfg.save().map(|_| msg));
+        let Some(name) = self.cfg.tablet.clone() else { return };
+        let result = actions::apply(b.as_ref(), &self.cfg).and_then(|msg| {
+            let target = self.cfg.target.clone();
+            self.cfg.remember(&name, target);
+            self.cfg.save().map(|_| msg)
+        });
         match result {
             Ok(msg) => self.set_info(format!("✔ {msg}.")),
             Err(e) => self.set_error(e),
         }
         self.refresh(false); // show the new "Now:" state
-    }
-
-    /// Draw the monitors to scale; clicking one selects it.
-    /// Returns the index of the monitor under the pointer.
-    fn monitor_layout(&mut self, ui: &mut egui::Ui) -> Option<usize> {
-        let avail = ui.available_width();
-        let scale = (avail / self.desktop.w as f32).min(LAYOUT_MAX_H / self.desktop.h as f32);
-        let size = Vec2::new(avail, self.desktop.h as f32 * scale);
-        let (response, painter) = ui.allocate_painter(size, Sense::click());
-        // Centre the drawing horizontally.
-        let origin = response.rect.min + Vec2::new((avail - self.desktop.w as f32 * scale) / 2.0, 0.0);
-        let to_screen = |r: &Rect| {
-            egui::Rect::from_min_size(
-                origin + Vec2::new(r.x as f32, r.y as f32) * scale,
-                Vec2::new(r.w as f32, r.h as f32) * scale,
-            )
-            .shrink(3.0)
-        };
-
-        let visuals = ui.visuals().clone();
-        let accent = self.accent();
-        let mut clicked = None;
-        let mut hovered_index = None;
-        for (i, m) in self.monitors.iter().enumerate() {
-            let rect = to_screen(&m.rect);
-            let selected = match &self.cfg.target {
-                Target::All => true,
-                Target::Monitor(name) => name == &m.name,
-            };
-            let hovered = response.hover_pos().is_some_and(|p| rect.contains(p));
-            if hovered {
-                hovered_index = Some(i);
-            }
-            let fill = match (selected, hovered) {
-                (true, _) => accent,
-                (false, true) => visuals.widgets.hovered.bg_fill,
-                (false, false) => visuals.widgets.inactive.bg_fill,
-            };
-            let text = if selected { theme::text_on(accent) } else { visuals.text_color() };
-            painter.rect_filled(rect, CornerRadius::same(6), fill);
-            painter.rect_stroke(
-                rect,
-                CornerRadius::same(6),
-                Stroke::new(1.0_f32, visuals.widgets.noninteractive.bg_stroke.color),
-                StrokeKind::Inside,
-            );
-            painter.text(
-                rect.left_top() + Vec2::new(10.0, 8.0),
-                Align2::LEFT_TOP,
-                "🖥",
-                FontId::proportional(16.0),
-                text,
-            );
-            painter.text(
-                rect.center() - Vec2::new(0.0, 14.0),
-                Align2::CENTER_CENTER,
-                format!("{}", i + 1),
-                FontId::proportional(26.0),
-                text,
-            );
-            let primary = if m.primary { " ★" } else { "" };
-            let small = FontId::proportional(13.0);
-            painter.text(
-                rect.center() + Vec2::new(0.0, 12.0),
-                Align2::CENTER_CENTER,
-                format!("{}{primary}", m.name),
-                small.clone(),
-                text,
-            );
-            painter.text(
-                rect.center() + Vec2::new(0.0, 28.0),
-                Align2::CENTER_CENTER,
-                format!("{}×{}", m.rect.w, m.rect.h),
-                small,
-                text,
-            );
-            if response.clicked() && response.interact_pointer_pos().is_some_and(|p| rect.contains(p)) {
-                clicked = Some(m.name.clone());
-            }
-        }
-        if let Some(name) = clicked {
-            self.cfg.target = Target::Monitor(name);
-        }
-        if let Some(i) = hovered_index {
-            let m = &self.monitors[i];
-            let marks = self.backend.as_ref().is_some_and(|b| b.can_mark_screens());
-            response.on_hover_ui_at_pointer(|ui| {
-                ui.strong(format!("🖥 Monitor {} · {}", i + 1, m.name));
-                ui.label(format!(
-                    "{}×{} at {}, {}{}",
-                    m.rect.w,
-                    m.rect.h,
-                    m.rect.x,
-                    m.rect.y,
-                    if m.primary { " · primary" } else { "" }
-                ));
-                ui.weak(if marks { "Marked on the real screen. Click to select." } else { "Click to select." });
-            });
-        }
-        hovered_index
-    }
-
-    /// The discovered tablets as cards; click one to configure it.
-    fn tablet_list(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.strong(format!("Tablets ({} found)", self.tablets.len()));
-            if self.backend.as_ref().is_some_and(|b| b.cheap_scan()) {
-                ui.weak("· plug in or out any time, the list updates itself");
-            } else {
-                ui.weak("· press Refresh after plugging a tablet in");
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("⟳ Refresh").clicked() {
-                    self.refresh(true);
-                }
-            });
-        });
-        if self.tablets.is_empty() {
-            egui::Frame::new()
-                .stroke(Stroke::new(1.0_f32, ui.visuals().widgets.noninteractive.bg_stroke.color))
-                .corner_radius(8)
-                .inner_margin(egui::Margin::symmetric(12, 14))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        tablet_glyph(ui, ui.visuals().weak_text_color(), None);
-                        ui.weak("No tablet connected. Plug one in and it will appear here.");
-                    });
-                });
-            return;
-        }
-        let accent = self.accent();
-        let mut clicked = None;
-        for (i, t) in self.tablets.iter().enumerate() {
-            let selected = self.cfg.tablet.as_deref() == Some(t.name.as_str());
-            let border = ui.visuals().widgets.noninteractive.bg_stroke.color;
-            let frame = egui::Frame::new()
-                .fill(if selected { accent.gamma_multiply(0.12) } else { ui.visuals().faint_bg_color })
-                .stroke(if selected { Stroke::new(2.0_f32, accent) } else { Stroke::new(1.0_f32, border) })
-                .corner_radius(8)
-                .inner_margin(egui::Margin::symmetric(12, 8));
-            let card = frame.show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    let text = ui.visuals().text_color();
-                    tablet_glyph(ui, if selected { accent } else { text }, selected.then_some(accent));
-                    ui.add_space(6.0);
-                    ui.vertical(|ui| {
-                        ui.horizontal(|ui| {
-                            ui.strong(&t.name);
-                            if selected {
-                                badge(ui, "✔ Selected", accent);
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            for kind in t.tools() {
-                                ui.label(egui::RichText::new(kind.label()).small());
-                            }
-                            let now = self.mapped.get(i).copied().unwrap_or(MappedTo::Unknown);
-                            ui.weak(format!("·  Now: {}", actions::mapping_label(now, &self.monitors)));
-                        });
-                    });
-                });
-            });
-            let devices = t.devices.iter().map(|d| format!("{} (id {})", d.name, d.id)).collect::<Vec<_>>();
-            let response = ui
-                .interact(card.response.rect, ui.scope_id().with(("tablet-card", i)), Sense::click())
-                .on_hover_text(format!("{}\n\nClick to configure this tablet.", devices.join("\n")));
-            if response.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            if response.clicked() {
-                clicked = Some(t.name.clone());
-            }
-        }
-        if clicked.is_some() {
-            self.cfg.tablet = clicked;
-        }
-    }
-
-    /// "✏ Tablet → 🖥 Monitor", i.e. what Apply will do.
-    fn summary(&self, ui: &mut egui::Ui) {
-        let Some(index) = self.tablets.iter().position(|t| Some(&t.name) == self.cfg.tablet.as_ref()) else {
-            return;
-        };
-        let target = match &self.cfg.target {
-            Target::All => MappedTo::All,
-            Target::Monitor(name) => {
-                self.monitors.iter().position(|m| &m.name == name).map_or(MappedTo::Custom, MappedTo::Monitor)
-            }
-        };
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Apply will map");
-            ui.strong(format!("✏ {}", self.tablets[index].name));
-            ui.label("➡");
-            ui.strong(format!("🖥 {}", actions::mapping_label(target, &self.monitors)));
-            if self.mapped.get(index) == Some(&target) {
-                ui.weak("(already active)");
-            }
-        });
     }
 
     /// Accent colour for the current theme.
@@ -391,6 +238,46 @@ impl App {
     fn marks(&self) -> Vec<MonitorMark> {
         MonitorMark::all(&self.monitors, self.cfg.accent.marker_rgb())
     }
+
+    /// Mark the hovered monitor(s) on the real screens; clear when nothing is hovered.
+    fn show_hover(&mut self, hover: Option<Hover>) {
+        let Some(b) = &self.backend else { return };
+        let marks = match hover {
+            None => Vec::new(),
+            Some(Hover::All) => self.marks(),
+            Some(Hover::Monitor(i)) => self.marks().into_iter().skip(i).take(1).collect(),
+        };
+        b.highlight(&marks);
+    }
+
+    /// The choice as a `MappedTo`, to compare with what is active.
+    fn target_as_mapped(&self) -> MappedTo {
+        match &self.cfg.target {
+            Target::All => MappedTo::All,
+            Target::Monitor(name) => {
+                self.monitors.iter().position(|m| &m.name == name).map_or(MappedTo::Custom, MappedTo::Monitor)
+            }
+        }
+    }
+
+    /// Left / right arrow keys step through All, monitor 1, monitor 2, ...
+    fn arrow_keys(&mut self, ctx: &egui::Context) {
+        if ctx.egui_wants_keyboard_input() || self.monitors.is_empty() {
+            return;
+        }
+        let (left, right) = ctx.input(|i| (i.key_pressed(Key::ArrowLeft), i.key_pressed(Key::ArrowRight)));
+        if !left && !right {
+            return;
+        }
+        let choices: Vec<Target> =
+            std::iter::once(Target::All).chain(self.monitors.iter().map(|m| Target::Monitor(m.name.clone()))).collect();
+        let at = choices.iter().position(|t| t == &self.cfg.target).unwrap_or(0);
+        let n = choices.len();
+        let next = if right { (at + 1) % n } else { (at + n - 1) % n };
+        self.cfg.target = choices[next].clone();
+    }
+
+    // ---------------------------------------------------------------- look
 
     /// Resolve the theme (asking the desktop in "System" mode, every few
     /// seconds so a desktop switch is followed) and restyle when it changes.
@@ -419,41 +306,492 @@ impl App {
         }
     }
 
-    /// Theme and colour pickers.
-    fn appearance(&mut self, ui: &mut egui::Ui) {
-        let before = (self.cfg.theme, self.cfg.accent);
-        ui.horizontal(|ui| {
-            ui.label("🎨 Theme:");
-            for choice in ThemeChoice::ALL {
-                ui.selectable_value(&mut self.cfg.theme, choice, choice.label());
-            }
-            ui.add_space(12.0);
-            ui.label("Colour:");
-            let dark = self.look.dark;
-            let swatch = |a: Accent| egui::RichText::new(format!("⏺ {}", a.label())).color(a.color(dark));
-            egui::ComboBox::from_id_salt("accent").selected_text(swatch(self.cfg.accent)).show_ui(ui, |ui| {
-                for a in Accent::ALL {
-                    ui.selectable_value(&mut self.cfg.accent, a, swatch(a));
-                }
-            });
-        });
-        if (self.cfg.theme, self.cfg.accent) != before {
-            self.look.checked_at = None; // re-read the desktop now
-            if let Err(e) = self.cfg.save_appearance() {
-                self.set_error(e);
-            }
+    fn save_ui_prefs(&mut self) {
+        if let Err(e) = self.cfg.save_ui_prefs() {
+            self.set_error(e);
         }
     }
 
-    /// Mark the hovered monitor(s) on the real screens; clear when nothing is hovered.
-    fn show_hover(&mut self, hover: Option<Hover>) {
-        let Some(b) = &self.backend else { return };
-        let marks = match hover {
-            None => Vec::new(),
-            Some(Hover::All) => self.marks(),
-            Some(Hover::Monitor(i)) => self.marks().into_iter().skip(i).take(1).collect(),
+    // ---------------------------------------------------------------- header / footer
+
+    fn header(&mut self, ui: &mut egui::Ui) {
+        let logo = self
+            .logo
+            .get_or_insert_with(|| {
+                let image = egui::ColorImage::from_rgba_unmultiplied([64, 64], &icon::rgba(64));
+                ui.ctx().load_texture("logo", image, egui::TextureOptions::LINEAR)
+            })
+            .clone();
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.add(egui::Image::new(&logo).fit_to_exact_size(Vec2::splat(26.0)));
+            ui.label(egui::RichText::new("Tablet Mapper").strong().size(16.0));
+            ui.add_space(14.0);
+            let before = self.cfg.tab;
+            for (tab, label) in [(Tab::Map, "✏ Map"), (Tab::Screens, "🖥 Screens"), (Tab::Settings, "⚙ Settings")]
+            {
+                ui.selectable_value(&mut self.cfg.tab, tab, egui::RichText::new(label).size(14.5));
+            }
+            if self.cfg.tab != before {
+                self.save_ui_prefs();
+            }
+            if let Some(b) = &self.backend {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.weak(format!("via {}", b.name()));
+                });
+            }
+        });
+        ui.add_space(4.0);
+    }
+
+    /// Map tab: what Apply will do, and the button, always visible.
+    fn apply_bar(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let index = self.tablets.iter().position(|t| Some(&t.name) == self.cfg.tablet.as_ref());
+            if let Some(i) = index {
+                let target = self.target_as_mapped();
+                ui.label(format!("✏ {}", self.tablets[i].name));
+                ui.label("➡");
+                ui.strong(format!("🖥 {}", actions::mapping_label(target, &self.monitors)));
+                if self.mapped.get(i) == Some(&target) {
+                    ui.weak("(already active)");
+                }
+            } else {
+                ui.weak("Connect a tablet to map it.");
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let accent = self.accent();
+                let label = egui::RichText::new("  ✔ Apply  ").strong().color(theme::text_on(accent));
+                let can_apply = self.backend.is_some() && index.is_some();
+                if ui.add_enabled(can_apply, egui::Button::new(label).fill(accent)).clicked() {
+                    self.apply();
+                }
+            });
+        });
+        ui.add_space(4.0);
+    }
+
+    /// The latest message: info fades away, errors stay until dismissed.
+    fn status_line(&mut self, ui: &mut egui::Ui) {
+        let visible = !self.status.text.is_empty() && (self.status.is_error || self.status.at.elapsed() < MESSAGE_TIME);
+        if !visible {
+            return;
+        }
+        if !self.status.is_error {
+            ui.ctx().request_repaint_after(MESSAGE_TIME.saturating_sub(self.status.at.elapsed()));
+        }
+        ui.horizontal(|ui| {
+            let color = if self.status.is_error { ui.visuals().error_fg_color } else { ui.visuals().text_color() };
+            ui.colored_label(color, &self.status.text);
+            if self.status.is_error
+                && ui
+                    .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.small_button("✕"))
+                    .inner
+                    .clicked()
+            {
+                self.status.text.clear();
+            }
+        });
+        ui.add_space(4.0);
+    }
+
+    // ---------------------------------------------------------------- Map tab
+
+    fn map_tab(&mut self, ui: &mut egui::Ui, hover: &mut Option<Hover>) {
+        let on_x11 = self.backend.as_ref().is_some_and(|b| b.name() == "X11");
+        if backend::is_wayland_session() && on_x11 {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                "⚠ This is a Wayland session, where Tablet Mapper can't change the mapping by itself. \
+                 Install OpenTabletDriver (opentabletdriver.net), or choose \"Ubuntu on Xorg\" at the login screen.",
+            );
+        }
+        if let Some(e) = &self.backend_error {
+            ui.colored_label(ui.visuals().error_fg_color, e);
+            return;
+        }
+
+        section(ui, "TABLET");
+        self.tablet_list(ui);
+
+        ui.add_space(6.0);
+        section(ui, "MAP TO");
+        if self.monitors.is_empty() {
+            ui.weak("No monitors found.");
+        } else {
+            *hover = self.monitor_layout(ui, LAYOUT_MAX_H[0], true);
+            ui.weak(if self.can_mark() {
+                "Click a monitor, or the frame for all of them. Hover to light up the real screen. Arrow keys work too."
+            } else {
+                "Click a monitor, or the frame for all of them. Arrow keys work too."
+            });
+        }
+
+        ui.add_space(4.0);
+        if self.backend.as_ref().is_none_or(|b| b.handles_aspect()) {
+            ui.checkbox(&mut self.cfg.keep_aspect, "Keep tablet aspect ratio (no stretching)").on_hover_text(
+                "Circles stay round. A thin strip of the tablet goes unused so its shape matches the screen.",
+            );
+        } else {
+            ui.weak("Aspect ratio: use \"Lock aspect ratio\" in OpenTabletDriver's own window.");
+        }
+    }
+
+    /// The discovered tablets as cards; click one to configure it.
+    fn tablet_list(&mut self, ui: &mut egui::Ui) {
+        let cheap = self.backend.as_ref().is_some_and(|b| b.cheap_scan());
+        if self.tablets.is_empty() {
+            card_frame(ui, None).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    tablet_glyph(ui, ui.visuals().weak_text_color(), None);
+                    ui.weak(if cheap {
+                        "No tablet connected. Plug one in and it will appear here."
+                    } else {
+                        "No tablet connected. Plug one in, then press Refresh."
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("⟳ Refresh").clicked() {
+                            self.refresh(true);
+                        }
+                    });
+                });
+            });
+            return;
+        }
+        let accent = self.accent();
+        let mut clicked = None;
+        let mut refresh = false;
+        for (i, t) in self.tablets.iter().enumerate() {
+            let selected = self.cfg.tablet.as_deref() == Some(t.name.as_str());
+            let card = card_frame(ui, selected.then_some(accent)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let text = ui.visuals().text_color();
+                    tablet_glyph(ui, if selected { accent } else { text }, selected.then_some(accent));
+                    ui.add_space(6.0);
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.strong(&t.name);
+                            if selected {
+                                badge(ui, "✔ Selected", accent);
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            for kind in t.tools() {
+                                ui.label(egui::RichText::new(kind.label()).small());
+                            }
+                            let now = self.mapped.get(i).copied().unwrap_or(MappedTo::Unknown);
+                            ui.weak(format!("·  Now: {}", actions::mapping_label(now, &self.monitors)));
+                        });
+                    });
+                    // Refresh lives on the first card's row, out of the way.
+                    if i == 0 {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                            let hint = if cheap {
+                                "Tablets are detected automatically; this checks right now."
+                            } else {
+                                "Look for tablets again (press after plugging one in)."
+                            };
+                            refresh = ui.small_button("⟳").on_hover_text(hint).clicked();
+                        });
+                    }
+                });
+            });
+            let devices = t.devices.iter().map(|d| format!("{} (id {})", d.name, d.id)).collect::<Vec<_>>();
+            let response = ui
+                .interact(card.response.rect, ui.scope_id().with(("tablet-card", i)), Sense::click())
+                .on_hover_text(format!("{}\n\nClick to configure this tablet.", devices.join("\n")));
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if response.clicked() {
+                clicked = Some(t.name.clone());
+            }
+        }
+        if let Some(name) = clicked {
+            self.select_tablet(name);
+        }
+        if refresh {
+            self.refresh(true);
+        }
+    }
+
+    /// Monitors drawn to scale inside an "All monitors" frame. With `select`,
+    /// clicking a monitor (or the frame) changes the choice. Returns what the
+    /// pointer is over.
+    fn monitor_layout(&mut self, ui: &mut egui::Ui, max_h: f32, select: bool) -> Option<Hover> {
+        const PAD: f32 = 10.0;
+        const LABEL_H: f32 = 22.0;
+        let avail = ui.available_width();
+        let scale = ((avail - 2.0 * PAD) / self.desktop.w as f32).min(max_h / self.desktop.h as f32);
+        let drawing = Vec2::new(self.desktop.w as f32, self.desktop.h as f32) * scale;
+        let size = Vec2::new(avail, drawing.y + 2.0 * PAD + LABEL_H);
+        let (response, painter) = ui.allocate_painter(size, if select { Sense::click() } else { Sense::hover() });
+        let frame = egui::Rect::from_center_size(response.rect.center(), Vec2::new(drawing.x + 2.0 * PAD, size.y));
+        let origin =
+            frame.min + Vec2::new(PAD, PAD + LABEL_H) - Vec2::new(self.desktop.x as f32, self.desktop.y as f32) * scale;
+        let to_screen = |r: &Rect| {
+            egui::Rect::from_min_size(
+                origin + Vec2::new(r.x as f32, r.y as f32) * scale,
+                Vec2::new(r.w as f32, r.h as f32) * scale,
+            )
+            .shrink(3.0)
         };
-        b.highlight(&marks);
+
+        let visuals = ui.visuals().clone();
+        let accent = self.accent();
+        let pointer = response.hover_pos();
+        let all_selected = select && self.cfg.target == Target::All;
+        let tiles: Vec<egui::Rect> = self.monitors.iter().map(|m| to_screen(&m.rect)).collect();
+        let over_tile = pointer.and_then(|p| tiles.iter().position(|r| r.contains(p)));
+        let over_frame = pointer.is_some_and(|p| frame.contains(p)) && over_tile.is_none();
+
+        // The "All monitors" frame.
+        let frame_fill = if all_selected {
+            accent.gamma_multiply(0.18)
+        } else if over_frame && select {
+            visuals.widgets.hovered.bg_fill.gamma_multiply(0.6)
+        } else {
+            Color32::TRANSPARENT
+        };
+        let frame_stroke =
+            if all_selected { Stroke::new(2.0_f32, accent) } else { visuals.widgets.noninteractive.bg_stroke };
+        painter.rect_filled(frame, CornerRadius::same(10), frame_fill);
+        painter.rect_stroke(frame, CornerRadius::same(10), frame_stroke, StrokeKind::Inside);
+        let label_color = if all_selected { accent } else { visuals.weak_text_color() };
+        painter.text(
+            frame.min + Vec2::new(PAD + 2.0, PAD + 2.0),
+            Align2::LEFT_TOP,
+            if all_selected { "✔ All monitors" } else { "All monitors" },
+            FontId::proportional(13.0),
+            label_color,
+        );
+
+        for (i, (m, rect)) in self.monitors.iter().zip(&tiles).enumerate() {
+            let selected = select
+                && match &self.cfg.target {
+                    Target::All => true,
+                    Target::Monitor(name) => name == &m.name,
+                };
+            let fill = match (selected, over_tile == Some(i)) {
+                (true, _) => accent,
+                (false, true) => visuals.widgets.hovered.bg_fill,
+                (false, false) => visuals.widgets.inactive.bg_fill,
+            };
+            let text = if selected { theme::text_on(accent) } else { visuals.text_color() };
+            painter.rect_filled(*rect, CornerRadius::same(6), fill);
+            painter.rect_stroke(
+                *rect,
+                CornerRadius::same(6),
+                visuals.widgets.noninteractive.bg_stroke,
+                StrokeKind::Inside,
+            );
+            painter.text(
+                rect.left_top() + Vec2::new(8.0, 6.0),
+                Align2::LEFT_TOP,
+                "🖥",
+                FontId::proportional(14.0),
+                text,
+            );
+            let big = (rect.height() * 0.28).clamp(16.0, 30.0);
+            painter.text(
+                rect.center() - Vec2::new(0.0, big * 0.5),
+                Align2::CENTER_CENTER,
+                format!("{}", i + 1),
+                FontId::proportional(big),
+                text,
+            );
+            let primary = if m.primary { " ★" } else { "" };
+            let small = FontId::proportional(12.5);
+            painter.text(
+                rect.center() + Vec2::new(0.0, big * 0.45),
+                Align2::CENTER_CENTER,
+                format!("{}{primary}", m.name),
+                small.clone(),
+                text,
+            );
+            painter.text(
+                rect.center() + Vec2::new(0.0, big * 0.45 + 15.0),
+                Align2::CENTER_CENTER,
+                format!("{}×{}", m.rect.w, m.rect.h),
+                small,
+                text,
+            );
+        }
+
+        if select && response.clicked() {
+            match over_tile {
+                Some(i) => self.cfg.target = Target::Monitor(self.monitors[i].name.clone()),
+                None if over_frame => self.cfg.target = Target::All,
+                None => {}
+            }
+        }
+        if select && (over_tile.is_some() || over_frame) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let marks = self.can_mark();
+        if let Some(i) = over_tile {
+            let m = &self.monitors[i];
+            response.on_hover_ui_at_pointer(|ui| {
+                ui.strong(format!("🖥 Monitor {} · {}", i + 1, m.name));
+                ui.label(format!(
+                    "{}×{} at {}, {}{}",
+                    m.rect.w,
+                    m.rect.h,
+                    m.rect.x,
+                    m.rect.y,
+                    if m.primary { " · primary" } else { "" }
+                ));
+                if marks {
+                    ui.weak("Marked on the real screen.");
+                }
+            });
+            Some(Hover::Monitor(i))
+        } else if over_frame {
+            Some(Hover::All)
+        } else {
+            None
+        }
+    }
+
+    // ---------------------------------------------------------------- Screens tab
+
+    fn screens_tab(&mut self, ui: &mut egui::Ui, hover: &mut Option<Hover>) {
+        if self.monitors.is_empty() {
+            ui.weak("No monitors found.");
+            return;
+        }
+        section(ui, "LAYOUT");
+        *hover = self.monitor_layout(ui, LAYOUT_MAX_H[1], false);
+        if self.can_mark() {
+            ui.weak("Hover over a monitor, or a row below, to light up the real screen.");
+        }
+
+        ui.add_space(8.0);
+        section(ui, "DETAILS");
+        let mut row_hover = None;
+        egui::Grid::new("monitors").striped(true).spacing([18.0, 6.0]).show(ui, |ui| {
+            for title in ["#", "Name", "Resolution", "Position", "Primary"] {
+                ui.strong(title);
+            }
+            ui.end_row();
+            for (i, m) in self.monitors.iter().enumerate() {
+                let cells = [
+                    format!("{}", i + 1),
+                    m.name.clone(),
+                    format!("{}×{}", m.rect.w, m.rect.h),
+                    format!("{}, {}", m.rect.x, m.rect.y),
+                    if m.primary { "★".to_string() } else { String::new() },
+                ];
+                let mut hovered = false;
+                for cell in cells {
+                    hovered |= ui.label(cell).hovered();
+                }
+                if hovered {
+                    row_hover = Some(Hover::Monitor(i));
+                }
+                ui.end_row();
+            }
+        });
+        if row_hover.is_some() {
+            *hover = row_hover;
+        }
+
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if self.can_mark()
+                && ui.button("🔍 Identify screens").on_hover_text("Show every monitor's number for a moment.").clicked()
+                && let Some(b) = &self.backend
+            {
+                let _ = b.identify(&self.marks());
+            }
+            if ui.button("⟳ Refresh").clicked() {
+                self.refresh(true);
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- Settings tab
+
+    fn settings_tab(&mut self, ui: &mut egui::Ui) {
+        section(ui, "APPEARANCE");
+        let before = (self.cfg.theme, self.cfg.accent);
+        egui::Grid::new("appearance").spacing([18.0, 10.0]).show(ui, |ui| {
+            ui.label("Theme");
+            ui.horizontal(|ui| {
+                for choice in ThemeChoice::ALL {
+                    ui.selectable_value(&mut self.cfg.theme, choice, choice.label());
+                }
+            });
+            ui.end_row();
+            ui.label("Colour");
+            ui.horizontal(|ui| {
+                for a in Accent::ALL {
+                    if swatch(ui, a.color(self.look.dark), a.label(), self.cfg.accent == a) {
+                        self.cfg.accent = a;
+                    }
+                }
+            });
+            ui.end_row();
+        });
+        if (self.cfg.theme, self.cfg.accent) != before {
+            self.look.checked_at = None; // re-read the desktop now
+            self.save_ui_prefs();
+        }
+
+        ui.add_space(10.0);
+        section(ui, "STARTUP");
+        let before = self.autostart;
+        ui.checkbox(&mut self.autostart, "Re-apply my mapping when I log in")
+            .on_hover_text("Each connected tablet goes back to the monitor it was last mapped to.");
+        if self.autostart != before {
+            match config::set_autostart(self.autostart) {
+                Ok(()) => {
+                    self.set_info(if self.autostart { "Will re-apply at login." } else { "Login re-apply turned off." })
+                }
+                Err(e) => {
+                    self.autostart = before;
+                    self.set_error(e);
+                }
+            }
+        }
+
+        ui.add_space(10.0);
+        section(ui, "DRIVER");
+        match (&self.backend, &self.backend_error) {
+            (Some(b), _) => {
+                let how = if b.name() == "X11" {
+                    "Built in: talks to the X server directly. Nothing else needed."
+                } else {
+                    "OpenTabletDriver: Tablet Mapper asks it to map your tablets."
+                };
+                ui.horizontal(|ui| {
+                    ui.strong(b.name());
+                    match &self.scan_error {
+                        None => ui.colored_label(self.accent(), "✔ working"),
+                        Some(_) => ui.colored_label(ui.visuals().warn_fg_color, "⚠ problem"),
+                    };
+                });
+                ui.weak(how);
+                if let Some(e) = &self.scan_error {
+                    ui.colored_label(ui.visuals().error_fg_color, e);
+                }
+            }
+            (None, Some(e)) => {
+                ui.colored_label(ui.visuals().error_fg_color, e);
+            }
+            (None, None) => {}
+        }
+
+        ui.add_space(10.0);
+        section(ui, "ABOUT");
+        ui.label(format!("Tablet Mapper {} · MIT license", env!("CARGO_PKG_VERSION")));
+        ui.horizontal(|ui| {
+            ui.weak("Project page, bug reports and tablet reports:");
+            ui.add(egui::Label::new(egui::RichText::new(HOMEPAGE).monospace()).selectable(true));
+        });
     }
 }
 
@@ -467,113 +805,54 @@ impl eframe::App for App {
             }
             ctx.request_repaint_after(RESCAN);
         }
+        if self.cfg.tab == Tab::Map {
+            self.arrow_keys(&ctx);
+        }
 
-        egui::Panel::bottom("status").show(ui, |ui| {
-            ui.add_space(4.0);
-            let color = if self.status.is_error { ui.visuals().error_fg_color } else { ui.visuals().text_color() };
-            ui.horizontal(|ui| {
-                ui.colored_label(color, &self.status.text);
-                if let Some(b) = &self.backend {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.weak(format!("via {}", b.name()));
-                    });
-                }
-            });
-            ui.add_space(4.0);
+        egui::Panel::top("header").show(ui, |ui| self.header(ui));
+        egui::Panel::bottom("footer").show(ui, |ui| {
+            if self.cfg.tab == Tab::Map {
+                self.apply_bar(ui);
+            }
+            self.status_line(ui);
         });
 
         let mut hover = None;
         egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
-
-                let on_x11 = self.backend.as_ref().is_some_and(|b| b.name() == "X11");
-            if backend::is_wayland_session() && on_x11 {
-                    ui.colored_label(
-                        ui.visuals().warn_fg_color,
-                        "⚠ This is a Wayland session, where Tablet Mapper can't change the mapping by itself. \
-                     Install OpenTabletDriver (opentabletdriver.net), or choose \"Ubuntu on Xorg\" at the login screen.",
-                    );
+                ui.add_space(4.0);
+                match self.cfg.tab {
+                    Tab::Map => self.map_tab(ui, &mut hover),
+                    Tab::Screens => self.screens_tab(ui, &mut hover),
+                    Tab::Settings => self.settings_tab(ui),
                 }
-
-                self.tablet_list(ui);
-
-                ui.separator();
-                ui.strong("Monitors");
-                let can_mark = self.backend.as_ref().is_some_and(|b| b.can_mark_screens());
-            ui.weak(if can_mark { "Hover to see which screen is which; click to choose." } else { "Click to choose." });
-                if !self.monitors.is_empty() {
-                    hover = self.monitor_layout(ui).map(Hover::Monitor);
-                }
-
-                // Same choice as radio buttons.
-                ui.horizontal_wrapped(|ui| {
-                    if ui.radio_value(&mut self.cfg.target, Target::All, "All monitors").hovered() {
-                        hover = Some(Hover::All);
-                    }
-                    for (i, m) in self.monitors.iter().enumerate() {
-                        let label = format!("{}: {}", i + 1, m.name);
-                        if ui.radio_value(&mut self.cfg.target, Target::Monitor(m.name.clone()), label).hovered() {
-                            hover = Some(Hover::Monitor(i));
-                        }
-                    }
-                });
-
-                if self.backend.as_ref().is_none_or(|b| b.handles_aspect()) {
-                    ui.checkbox(&mut self.cfg.keep_aspect, "Keep tablet aspect ratio (no stretching)").on_hover_text(
-                        "Circles stay round. A thin strip of the tablet goes unused so its shape matches the screen.",
-                    );
-                } else {
-                    ui.weak("Aspect ratio: use \"Lock aspect ratio\" in OpenTabletDriver's own window.");
-                }
-
-                let before = self.autostart;
-                ui.checkbox(&mut self.autostart, "Re-apply my mapping when I log in");
-                if self.autostart != before {
-                    match config::set_autostart(self.autostart) {
-                        Ok(()) => self.set_info(if self.autostart {
-                            "Will re-apply at login."
-                        } else {
-                            "Login re-apply turned off."
-                        }),
-                        Err(e) => {
-                            self.autostart = before;
-                            self.set_error(e);
-                        }
-                    }
-                }
-
-                ui.separator();
-                self.appearance(ui);
-                ui.separator();
-                self.summary(ui);
-
-                ui.horizontal(|ui| {
-                    if can_mark
-                        && ui.button("🔍 Identify screens").clicked()
-                        && let Some(b) = &self.backend
-                    {
-                        let _ = b.identify(&self.marks());
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let can_apply = self.backend.is_some() && !self.tablets.is_empty();
-                        let accent = self.accent();
-                        let label = egui::RichText::new("  ✔ Apply  ").strong().color(theme::text_on(accent));
-                        let apply = egui::Button::new(label).fill(accent);
-                        if ui.add_enabled(can_apply, apply).clicked() {
-                            self.apply();
-                        }
-                    });
-                });
             });
         });
         self.show_hover(hover);
     }
 }
 
+// -------------------------------------------------------------------- small widgets
+
 /// Join names for a status message.
 fn join(names: &[&String]) -> String {
     names.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
+}
+
+/// A small, quiet section heading.
+fn section(ui: &mut egui::Ui, title: &str) {
+    ui.label(egui::RichText::new(title).small().strong().color(ui.visuals().weak_text_color()));
+}
+
+/// The frame of a card; `selected` gives it an accent outline and tint.
+fn card_frame(ui: &egui::Ui, selected: Option<Color32>) -> egui::Frame {
+    let border = ui.visuals().widgets.noninteractive.bg_stroke.color;
+    egui::Frame::new()
+        .fill(selected.map_or(ui.visuals().faint_bg_color, |a| a.gamma_multiply(0.12)))
+        .stroke(selected.map_or(Stroke::new(1.0_f32, border), |a| Stroke::new(2.0_f32, a)))
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(12, 8))
 }
 
 /// A small rounded label in the accent colour.
@@ -581,6 +860,31 @@ fn badge(ui: &mut egui::Ui, text: &str, accent: Color32) {
     egui::Frame::new().fill(accent).corner_radius(6).inner_margin(egui::Margin::symmetric(6, 1)).show(ui, |ui| {
         ui.label(egui::RichText::new(text).small().color(theme::text_on(accent)));
     });
+}
+
+/// A round colour swatch with its name; returns true when clicked.
+fn swatch(ui: &mut egui::Ui, color: Color32, name: &str, selected: bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(64.0, 54.0), Sense::click());
+    let center = rect.center_top() + Vec2::new(0.0, 14.0);
+    let painter = ui.painter();
+    if selected {
+        painter.circle_stroke(center, 13.0, Stroke::new(2.0_f32, ui.visuals().text_color()));
+    } else if response.hovered() {
+        painter.circle_stroke(center, 13.0, Stroke::new(1.0_f32, ui.visuals().weak_text_color()));
+    }
+    painter.circle_filled(center, 10.0, color);
+    let text = if selected { ui.visuals().text_color() } else { ui.visuals().weak_text_color() };
+    painter.text(
+        rect.center_bottom() - Vec2::new(0.0, 6.0),
+        Align2::CENTER_BOTTOM,
+        name,
+        FontId::proportional(12.0),
+        text,
+    );
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response.clicked()
 }
 
 /// A little drawing of a pen tablet: outline in `color`, pen in `pen` if given.

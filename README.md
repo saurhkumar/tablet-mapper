@@ -140,14 +140,27 @@ setx TABLET_MAPPER_OTD "C:\Tools\OpenTabletDriver\OpenTabletDriver.Console.exe"
 
 ## Usage
 
+The window has three tabs.
+
+**✏ Map**: this is where you do the mapping.
+
 1. Plug in your tablet and open **Tablet Mapper**. It appears as a card. If you
    have several tablets, click the one you want to set up.
-2. Click the monitor you want, or choose **All monitors**.
+2. Click the monitor you want, or click the frame around them for **All monitors**.
+   The left and right arrow keys also move between them.
    Not sure which one is which? Hover over a monitor, and the real screen lights up
    with its number.
-3. Check the line above the button ("Apply will map … ➡ …"), then click **Apply**.
+3. Check the bar at the bottom ("✏ tablet ➡ 🖥 monitor"), then click **Apply**.
 
-Tick **"Re-apply my mapping when I log in"** to make the choice stick across reboots.
+Each tablet remembers its own monitor. When you select a tablet again, its last
+choice is already picked.
+
+**🖥 Screens**: your monitor layout with name, resolution and position.
+**Identify screens** shows every monitor's number on the real screens.
+
+**⚙ Settings**: theme (System, Light or Dark), accent colour, and
+**"Re-apply my mapping when I log in"**. At login, every connected tablet goes back to
+the monitor it remembers.
 
 ### Command line
 

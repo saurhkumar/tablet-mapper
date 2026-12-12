@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- **New layout with three tabs**: Map, Screens (layout, details, identify) and Settings
+  (appearance, startup, driver, about). The Apply bar stays at the bottom of the Map tab.
+- **Each tablet remembers its own monitor.** "Re-apply at login" and `--apply-saved`
+  restore every connected tablet. Older config files still load.
+- Left and right arrow keys move between monitors on the Map tab.
 - **Windows and macOS support (experimental)**, through OpenTabletDriver. The same
   route also works on Linux Wayland. Releases now include a Windows `.zip` and a
   universal macOS `Tablet Mapper.app` with its icon.
