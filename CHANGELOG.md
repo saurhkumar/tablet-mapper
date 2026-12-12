@@ -1,0 +1,13 @@
+# Changelog
+
+## [0.1.0] - 2026-12-12
+
+First release.
+
+- Window that detects pen tablets and monitors and draws the monitor layout to scale.
+- Map a tablet to one monitor or to all monitors.
+- Keep the tablet's aspect ratio (crops the tablet area on Wacom tablets; elsewhere leaves a thin margin of the screen unused).
+- "Identify screens" shows a big number on each monitor.
+- Remembers your choice and can re-apply it at login.
+- Command line: `--list`, `--map`, `--apply-saved`.
+- Linux X11 only, for now.

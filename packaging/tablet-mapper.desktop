@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Tablet Mapper
+Comment=Map your pen tablet to one monitor, or all of them
+Exec=tablet-mapper
+Icon=tablet-mapper
+Terminal=false
+Categories=Settings;HardwareSettings;Graphics;
+Keywords=tablet;wacom;pen;stylus;monitor;display;
+StartupWMClass=tablet-mapper
