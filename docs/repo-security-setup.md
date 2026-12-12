@@ -87,8 +87,10 @@ The automated checks handle known problems. When you review, focus on what they 
 - **Anything under `.github/`, `install.sh`, `deny.toml` or `build.rs`.** These run
   code on build machines or on users' computers. Read every line.
 - **Code that runs commands, downloads things, or touches files** outside
-  `~/.config/tablet-mapper` (for example `std::process::Command` or network calls).
-  This app needs none of that.
+  `~/.config/tablet-mapper` and `~/.config/autostart` (for example
+  `std::process::Command` or network calls). The only commands this app runs are
+  two fixed, read-only queries in `src/theme.rs` that read the desktop's light or
+  dark setting (`dbus-send` and `gsettings`). Anything else needs a very good reason.
 - **Unreadable content:** binary files, long encoded strings, minified code, or
   odd Unicode characters. Ask for a readable version, or decline.
 - **A change bigger than its description.** "Fix typo" shouldn't touch 40 files.

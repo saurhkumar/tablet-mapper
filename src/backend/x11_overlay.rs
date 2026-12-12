@@ -10,8 +10,6 @@ use x11rb::rust_connection::RustConnection;
 use super::{MonitorMark, Result};
 use crate::mapping::Rect;
 
-/// Marker background / frame colour (0xRRGGBB, TrueColor displays).
-const ACCENT: u32 = 0x3d5afe;
 /// Digit colour.
 const DIGIT: u32 = 0xffffff;
 /// Frame thickness as a share of the monitor height.
@@ -57,7 +55,7 @@ impl Overlay {
         }
         self.clear();
         for &mark in marks {
-            match self.draw(mark.number, mark.rect) {
+            match self.draw(mark) {
                 Ok(windows) => self.shown.push(Marker { mark, windows }),
                 Err(e) => eprintln!("overlay: {e}"),
             }
@@ -75,7 +73,8 @@ impl Overlay {
         let _ = self.conn.flush();
     }
 
-    fn draw(&self, number: usize, m: Rect) -> XResult<Vec<u32>> {
+    fn draw(&self, mark: MonitorMark) -> XResult<Vec<u32>> {
+        let MonitorMark { number, rect: m, color } = mark;
         let t = (m.h * FRAME_SHARE).max(6.0);
         let edges = [
             Rect { x: m.x, y: m.y, w: m.w, h: t },
@@ -85,7 +84,7 @@ impl Overlay {
         ];
         let mut windows = Vec::new();
         for e in edges {
-            windows.push(self.window(e, xproto::CreateWindowAux::new().background_pixel(ACCENT))?);
+            windows.push(self.window(e, xproto::CreateWindowAux::new().background_pixel(color))?);
         }
 
         // The number: drawn once into a pixmap that becomes the window's
@@ -95,7 +94,7 @@ impl Overlay {
         let pixmap = self.conn.generate_id()?;
         self.conn.create_pixmap(self.depth, pixmap, self.root, w as u16, h as u16)?;
         let gc = self.conn.generate_id()?;
-        self.conn.create_gc(gc, pixmap, &xproto::CreateGCAux::new().foreground(ACCENT))?;
+        self.conn.create_gc(gc, pixmap, &xproto::CreateGCAux::new().foreground(color))?;
         self.conn.poly_fill_rectangle(
             pixmap,
             gc,

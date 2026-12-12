@@ -4,6 +4,44 @@ use crate::backend::{Backend, Monitor, Result, Tablet};
 use crate::config::{Config, Target};
 use crate::mapping::Rect;
 
+/// Where a tablet currently points, in words the user knows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MappedTo {
+    /// The whole desktop.
+    All,
+    /// One monitor, by index in the monitor list.
+    Monitor(usize),
+    /// Some other area (set by another tool, or rotated).
+    Custom,
+}
+
+/// Name the area a tablet points at. A region inside one monitor counts as
+/// that monitor (it may be letterboxed by "keep aspect ratio").
+pub fn describe_mapping(region: Option<Rect>, desktop: Rect, monitors: &[Monitor]) -> MappedTo {
+    const SLACK: f64 = 2.0; // pixels of rounding error to allow
+    let Some(r) = region else { return MappedTo::Custom };
+    let inside = |m: &Rect| {
+        r.x >= m.x - SLACK && r.y >= m.y - SLACK && r.x + r.w <= m.x + m.w + SLACK && r.y + r.h <= m.y + m.h + SLACK
+    };
+    let fills = |m: &Rect, share: f64| r.w >= m.w * share - SLACK || r.h >= m.h * share - SLACK;
+    if let Some(i) = monitors.iter().position(|m| inside(&m.rect) && fills(&m.rect, 0.5)) {
+        return MappedTo::Monitor(i);
+    }
+    if inside(&desktop) && fills(&desktop, 0.9) {
+        return MappedTo::All;
+    }
+    MappedTo::Custom
+}
+
+/// Words for a mapping, e.g. "Monitor 2 · HDMI-0".
+pub fn mapping_label(mapped: MappedTo, monitors: &[Monitor]) -> String {
+    match mapped {
+        MappedTo::All => "All monitors".into(),
+        MappedTo::Monitor(i) => monitors.get(i).map_or("Monitor".into(), |m| format!("Monitor {} · {}", i + 1, m.name)),
+        MappedTo::Custom => "Custom area".into(),
+    }
+}
+
 /// Pick the tablet by name, or the first one when no name is given.
 pub fn find_tablet<'a>(tablets: &'a [Tablet], name: Option<&str>) -> Result<&'a Tablet> {
     match name {
@@ -58,4 +96,50 @@ pub fn apply(backend: &dyn Backend, cfg: &Config) -> Result<String> {
         Target::Monitor(name) => name.clone(),
     };
     Ok(format!("{} mapped to {where_}", tablet.name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn monitors() -> Vec<Monitor> {
+        let m = |name: &str, x: f64| Monitor {
+            name: name.into(),
+            rect: Rect { x, y: 0.0, w: 4096.0, h: 2304.0 },
+            primary: x == 0.0,
+        };
+        vec![m("DP-4", 0.0), m("HDMI-0", 4096.0)]
+    }
+    const DESKTOP: Rect = Rect { x: 0.0, y: 0.0, w: 8192.0, h: 2304.0 };
+
+    #[test]
+    fn whole_desktop_is_all() {
+        assert_eq!(describe_mapping(Some(DESKTOP), DESKTOP, &monitors()), MappedTo::All);
+    }
+
+    #[test]
+    fn exact_monitor() {
+        let r = Rect { x: 4096.0, y: 0.0, w: 4096.0, h: 2304.0 };
+        assert_eq!(describe_mapping(Some(r), DESKTOP, &monitors()), MappedTo::Monitor(1));
+    }
+
+    #[test]
+    fn letterboxed_monitor_still_counts() {
+        // "Keep aspect ratio" without area cropping: 16:10 inside 16:9.
+        let r = Rect { x: 204.8, y: 0.0, w: 3686.4, h: 2304.0 };
+        assert_eq!(describe_mapping(Some(r), DESKTOP, &monitors()), MappedTo::Monitor(0));
+    }
+
+    #[test]
+    fn odd_area_is_custom() {
+        let r = Rect { x: 3000.0, y: 0.0, w: 2000.0, h: 1000.0 };
+        assert_eq!(describe_mapping(Some(r), DESKTOP, &monitors()), MappedTo::Custom);
+        assert_eq!(describe_mapping(None, DESKTOP, &monitors()), MappedTo::Custom);
+    }
+
+    #[test]
+    fn labels() {
+        assert_eq!(mapping_label(MappedTo::Monitor(1), &monitors()), "Monitor 2 · HDMI-0");
+        assert_eq!(mapping_label(MappedTo::All, &monitors()), "All monitors");
+    }
 }

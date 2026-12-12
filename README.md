@@ -21,6 +21,8 @@ covers only that screen.
   differs from the monitor's.
 - **See which monitor is which.** Hover over a monitor in the window and the real
   screen gets a coloured frame with its number. **Identify screens** marks all of them at once.
+- **Easy on the eyes.** Light, Dark or System theme (follows your desktop), with
+  four muted accent colours: Sage, Ocean, Dusk and Sand.
 - **Remembers your choice** and can re-apply it each time you log in.
 - **Command line too**, for scripts and keyboard shortcuts.
 
@@ -182,6 +184,7 @@ src/
 ├── config.rs        # saved settings and login autostart
 ├── icon.rs          # the app icon, drawn in code (no image files)
 ├── mapping.rs       # mapping maths (unit-tested)
+├── theme.rs         # light/dark/system theme and accent colours
 └── backend/
     ├── mod.rs       # the interface every platform implements
     ├── x11.rs       # Linux X11 support

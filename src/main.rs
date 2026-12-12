@@ -6,6 +6,7 @@ mod config;
 mod gui;
 mod icon;
 mod mapping;
+mod theme;
 
 use std::process::ExitCode;
 
@@ -89,7 +90,8 @@ fn identify() -> Result<(), String> {
     for (i, m) in monitors.iter().enumerate() {
         println!("{}: {}", i + 1, m.name);
     }
-    b.identify(&monitors).join().map_err(|_| "identify failed".to_string())
+    let marks = backend::MonitorMark::all(&monitors, Config::load().accent.marker_rgb());
+    b.identify(&marks).join().map_err(|_| "identify failed".to_string())
 }
 
 fn apply_saved() -> Result<(), String> {

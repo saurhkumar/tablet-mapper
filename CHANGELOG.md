@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Theme option: System (follows the desktop's light/dark setting), Light or Dark.
+- Softer colours: charcoal and warm-paper backgrounds, plus a choice of muted accents
+  (Sage, Ocean, Dusk, Sand) that also colour the on-screen markers.
+- Fixed lint errors reported by newer Rust versions in CI.
 - Hovering over a monitor in the window marks the real screen with a frame and its number.
 - Monitor tooltip with name, resolution and position.
 - App icon in the window and taskbar; icons on buttons.

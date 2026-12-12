@@ -5,6 +5,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::theme::{Accent, ThemeChoice};
+
 /// Where the tablet should point.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "name", rename_all = "snake_case")]
@@ -25,11 +27,15 @@ pub struct Config {
     pub target: Target,
     /// Avoid stretching: keep the tablet's shape matching the screen's.
     pub keep_aspect: bool,
+    /// Light, dark, or follow the desktop.
+    pub theme: ThemeChoice,
+    /// Accent colour for the window and the on-screen markers.
+    pub accent: Accent,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { tablet: None, target: Target::All, keep_aspect: true }
+        Self { tablet: None, target: Target::All, keep_aspect: true, theme: ThemeChoice::System, accent: Accent::Sage }
     }
 }
 
@@ -54,6 +60,12 @@ impl Config {
     /// Load saved settings; missing or unreadable files give the defaults.
     pub fn load() -> Self {
         fs::read_to_string(config_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    }
+
+    /// Save only the look (theme, accent), keeping the saved mapping as it is
+    /// on disk: unapplied monitor choices in the window must not leak into it.
+    pub fn save_appearance(&self) -> Result<(), String> {
+        Config { theme: self.theme, accent: self.accent, ..Config::load() }.save()
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -102,7 +114,13 @@ mod tests {
 
     #[test]
     fn config_round_trips_through_json() {
-        let c = Config { tablet: Some("Wacom One".into()), target: Target::Monitor("DP-4".into()), keep_aspect: false };
+        let c = Config {
+            tablet: Some("Wacom One".into()),
+            target: Target::Monitor("DP-4".into()),
+            keep_aspect: false,
+            theme: ThemeChoice::Dark,
+            accent: Accent::Dusk,
+        };
         let json = serde_json::to_string(&c).unwrap();
         assert_eq!(serde_json::from_str::<Config>(&json).unwrap(), c);
     }

@@ -13,7 +13,7 @@ use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, PropMode};
 use x11rb::rust_connection::RustConnection;
 
 use super::x11_overlay::Overlay;
-use super::{Backend, Monitor, MonitorMark, Result, Tablet, TabletDevice};
+use super::{Backend, Monitor, MonitorMark, Result, Tablet, TabletDevice, ToolKind};
 use crate::mapping::{self, Rect, TabletArea};
 
 /// XInput "all devices" pseudo device id.
@@ -177,12 +177,29 @@ impl Backend for X11Backend {
             }
             groups.entry(group_name(&name)).or_default().push(TabletDevice {
                 id: info.deviceid,
+                kind: ToolKind::from_device_name(&name),
                 name,
                 area,
                 can_crop: props.contains(&self.atoms.wacom_area),
             });
         }
         Ok(groups.into_iter().map(|(name, devices)| Tablet { name, devices }).collect())
+    }
+
+    fn mapped_region(&self, tablet: &Tablet) -> Option<Rect> {
+        let dev = tablet.devices.first()?;
+        let reply = xinput::xi_get_property(&self.conn, dev.id, false, self.atoms.ctm, self.atoms.float, 0, 9)
+            .ok()?
+            .reply()
+            .ok()?;
+        let xinput::XIGetPropertyItems::Data32(raw) = reply.items else { return None };
+        let m: Vec<f64> = raw.iter().map(|&v| f32::from_bits(v) as f64).collect();
+        // Only plain scale + offset matrices describe a screen rectangle.
+        if m.len() != 9 || m[1].abs() > 1e-4 || m[3].abs() > 1e-4 {
+            return None;
+        }
+        let d = self.desktop().ok()?;
+        Some(Rect { x: m[2] * d.w, y: m[5] * d.h, w: m[0] * d.w, h: m[4] * d.h })
     }
 
     fn map_tablet(&self, tablet: &Tablet, target: Rect, keep_aspect: bool) -> Result<()> {
@@ -204,8 +221,8 @@ impl Backend for X11Backend {
         if failures.is_empty() { Ok(()) } else { Err(failures.join("; ")) }
     }
 
-    fn identify(&self, monitors: &[Monitor]) -> std::thread::JoinHandle<()> {
-        let marks = MonitorMark::all(monitors);
+    fn identify(&self, marks: &[MonitorMark]) -> std::thread::JoinHandle<()> {
+        let marks = marks.to_vec();
         std::thread::spawn(move || match Overlay::connect() {
             Ok(mut overlay) => {
                 overlay.show(&marks);
