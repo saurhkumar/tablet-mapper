@@ -314,16 +314,20 @@ the `Backend` trait in `backend/mod.rs`.
 
 ### Releasing
 
-Bump `version` in `Cargo.toml`, update `CHANGELOG.md`, then push a tag:
+Releases are automatic. Every merge to `main` that changes the app (anything under
+`src/` or `packaging/`, `Cargo.toml`, `Cargo.lock` or `install.sh`) publishes the
+next version: the last release's number + 1 (0.1.0, 0.1.1, 0.1.2, ...). Changes to
+docs or CI alone don't make a release.
 
-```sh
-git tag v0.1.0
-git push origin v0.1.0
-```
+GitHub Actions builds the Linux `.tar.gz` and `.deb`, the Windows `.zip` and the macOS
+`.zip`, creates the tag, and publishes the release with `SHA256SUMS`. The notes list the
+merged pull requests, plus the matching `CHANGELOG.md` section if there is one. The
+download links in [Install](#install) always point at the newest release.
 
-GitHub Actions then builds the Linux `.tar.gz` and `.deb`, the Windows `.zip` and the macOS
-`.zip`, and attaches them to a new release with `SHA256SUMS`. The download links in
-[Install](#install) point at the newest release, so they need no update.
+- **Jump to a chosen number** (such as `0.2.0` or `1.0.0`): set `version` in `Cargo.toml`
+  (and run `cargo build` so `Cargo.lock` follows) in the same change. A higher number
+  there wins over the automatic +1.
+- **Release by hand:** Actions tab → **release** → **Run workflow**.
 
 ## Security
 
