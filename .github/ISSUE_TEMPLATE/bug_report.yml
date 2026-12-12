@@ -1,0 +1,32 @@
+name: Bug report
+description: Something doesn't work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Security problem? Please don't post it here: see SECURITY.md."
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: tablet
+    attributes:
+      label: Tablet model
+      placeholder: e.g. Wacom One by Wacom M (CTL-672)
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Distro and session type (`echo $XDG_SESSION_TYPE`)
+      placeholder: e.g. Ubuntu 24.04, x11
+    validations:
+      required: true
+  - type: textarea
+    id: list
+    attributes:
+      label: Output of `tablet-mapper --list`
+      render: text

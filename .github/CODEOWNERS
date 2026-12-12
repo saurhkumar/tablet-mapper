@@ -1,0 +1,12 @@
+# Every change needs a review from the owner before it can be merged
+# (enforced once "Require review from Code Owners" is on; see docs/repo-security-setup.md).
+* @saurhkumar
+
+# Workflows, dependency rules and the installer can run code on build
+# machines or users' computers: listed separately so this stays explicit
+# even if the rule above is ever relaxed.
+/.github/ @saurhkumar
+/deny.toml @saurhkumar
+/Cargo.toml @saurhkumar
+/Cargo.lock @saurhkumar
+/install.sh @saurhkumar

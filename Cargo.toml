@@ -12,7 +12,7 @@ categories = ["gui", "os::linux-apis"]
 eframe = { version = "0.33.3", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
-x11rb = { version = "0.14.0", features = ["randr", "xinput"] }
+x11rb = { version = "0.14.0", features = ["randr", "shape", "xinput"] }
 
 # Small, fast, standalone binary.
 [profile.release]

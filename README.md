@@ -1,5 +1,9 @@
 # Tablet Mapper
 
+[![ci](https://github.com/saurhkumar/tablet-mapper/actions/workflows/ci.yml/badge.svg)](https://github.com/saurhkumar/tablet-mapper/actions/workflows/ci.yml)
+[![codeql](https://github.com/saurhkumar/tablet-mapper/actions/workflows/codeql.yml/badge.svg)](https://github.com/saurhkumar/tablet-mapper/actions/workflows/codeql.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/saurhkumar/tablet-mapper/badge)](https://scorecard.dev/viewer/?uri=github.com/saurhkumar/tablet-mapper)
+
 **Map your pen tablet to one monitor, or all of them, on Linux.**
 
 With several monitors, a pen tablet normally covers the whole desktop. Your pen
@@ -15,7 +19,8 @@ covers only that screen.
 - **One monitor or all monitors.** Click the monitor you want, then Apply.
 - **No stretching.** "Keep aspect ratio" keeps circles round when the tablet's shape
   differs from the monitor's.
-- **Identify screens.** Shows a big number on each monitor so you know which is which.
+- **See which monitor is which.** Hover over a monitor in the window and the real
+  screen gets a coloured frame with its number. **Identify screens** marks all of them at once.
 - **Remembers your choice** and can re-apply it each time you log in.
 - **Command line too**, for scripts and keyboard shortcuts.
 
@@ -79,7 +84,8 @@ If you'd rather not install anything, just run the program directly: `./tablet-m
 
 1. Plug in your tablet and open **Tablet Mapper**.
 2. Click the monitor you want, or choose **All monitors**.
-   Not sure which one is which? Click **Identify screens**.
+   Not sure which one is which? Hover over a monitor, and the real screen lights up
+   with its number.
 3. Click **Apply**.
 
 Tick **"Re-apply my mapping when I log in"** to make the choice stick across reboots.
@@ -122,7 +128,7 @@ Linux resets the tablet when it reconnects. Click **Apply** again, or run
 You are probably in a Wayland session. See [Am I on X11 or Wayland?](#am-i-on-x11-or-wayland).
 
 **The pen moves on the wrong monitor**
-Click **Identify screens**, then check that the selected number matches the screen you want.
+Hover over each monitor in the window to see which real screen lights up, then select that one.
 
 **Where are my settings?**
 Settings are saved in `~/.config/tablet-mapper/config.json`. The login entry is at
@@ -149,7 +155,14 @@ cargo build --release
 
 To build the program and install it for your user in one step, run `./install.sh` from the source folder.
 
-Run the tests with `cargo test`.
+Before opening a pull request, run the same checks CI runs:
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo deny check     # needs: cargo install cargo-deny
+```
 
 To build the `.deb` package:
 
@@ -167,10 +180,12 @@ src/
 ├── gui.rs           # the window (egui)
 ├── actions.rs       # operations shared by the window and the command line
 ├── config.rs        # saved settings and login autostart
+├── icon.rs          # the app icon, drawn in code (no image files)
 ├── mapping.rs       # mapping maths (unit-tested)
 └── backend/
     ├── mod.rs       # the interface every platform implements
-    └── x11.rs       # Linux X11 support
+    ├── x11.rs       # Linux X11 support
+    └── x11_overlay.rs  # on-screen monitor markers
 ```
 
 New platforms, such as Wayland, Windows or macOS, go in `src/backend/` and implement
@@ -187,12 +202,32 @@ git push origin v0.1.0
 
 GitHub Actions then builds the `.tar.gz` and `.deb` files and attaches them to a new release.
 
+## Security
+
+- **Found a security problem?** Please report it privately. See [SECURITY.md](SECURITY.md).
+- **Checking a download:** every release file has a signed build attestation and
+  a `SHA256SUMS` file. To confirm a file was built by this repository's CI:
+
+  ```sh
+  gh attestation verify tablet-mapper-0.1.0-linux-x86_64.tar.gz --repo saurhkumar/tablet-mapper
+  ```
+
+- **How changes are checked:** every pull request needs the maintainer's approval
+  and must pass several automated checks: tests, lint, CodeQL code scanning, and
+  dependency checks for known vulnerabilities, licenses and crate sources.
+  Dependabot keeps dependencies up to date.
+
 ## Contributing
 
 Issues and pull requests are welcome. The most useful contributions are:
 
-- Reports of tablets that work, or don't. Include your tablet model, distro and the output of `tablet-mapper --list`.
+- Reports of tablets that work, or don't. Use the "Tablet works / doesn't work"
+  issue form, and include the output of `tablet-mapper --list`.
 - Wayland, Windows and macOS support.
+
+Please keep pull requests small and focused. Explain any new dependency, and don't
+include binary files or code that downloads things. The pull request checklist
+covers the rest.
 
 ## License
 

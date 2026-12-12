@@ -4,6 +4,7 @@ mod actions;
 mod backend;
 mod config;
 mod gui;
+mod icon;
 mod mapping;
 
 use std::process::ExitCode;

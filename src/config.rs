@@ -53,10 +53,7 @@ fn autostart_path() -> PathBuf {
 impl Config {
     /// Load saved settings; missing or unreadable files give the defaults.
     pub fn load() -> Self {
-        fs::read_to_string(config_path())
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+        fs::read_to_string(config_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
     }
 
     pub fn save(&self) -> Result<(), String> {

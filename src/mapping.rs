@@ -34,22 +34,13 @@ pub struct TabletArea {
 impl TabletArea {
     /// Physical width / height ratio of the tablet surface.
     pub fn aspect(&self) -> f64 {
-        let (rx, ry) = if self.res_x > 0.0 && self.res_y > 0.0 {
-            (self.res_x, self.res_y)
-        } else {
-            (1.0, 1.0)
-        };
+        let (rx, ry) = if self.res_x > 0.0 && self.res_y > 0.0 { (self.res_x, self.res_y) } else { (1.0, 1.0) };
         ((self.max_x - self.min_x) / rx) / ((self.max_y - self.min_y) / ry)
     }
 
     /// The whole area as [x0, y0, x1, y1], the layout the Wacom driver uses.
     pub fn full(&self) -> [i32; 4] {
-        [
-            self.min_x.round() as i32,
-            self.min_y.round() as i32,
-            self.max_x.round() as i32,
-            self.max_y.round() as i32,
-        ]
+        [self.min_x.round() as i32, self.min_y.round() as i32, self.max_x.round() as i32, self.max_y.round() as i32]
     }
 }
 

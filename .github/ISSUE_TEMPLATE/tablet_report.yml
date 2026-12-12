@@ -1,0 +1,28 @@
+name: Tablet works / doesn't work
+description: Tell us about your tablet so the supported list can grow
+labels: [tablet-report]
+body:
+  - type: input
+    id: tablet
+    attributes:
+      label: Tablet model
+    validations:
+      required: true
+  - type: dropdown
+    id: works
+    attributes:
+      label: Does it work?
+      options: ["Yes, everything works", "Partly", "No"]
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Distro and session type (`echo $XDG_SESSION_TYPE`)
+    validations:
+      required: true
+  - type: textarea
+    id: list
+    attributes:
+      label: Output of `tablet-mapper --list`
+      render: text

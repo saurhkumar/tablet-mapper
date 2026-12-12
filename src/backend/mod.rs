@@ -2,6 +2,7 @@
 //! Only X11 exists today; Wayland / Windows / macOS can be added beside it.
 
 pub mod x11;
+mod x11_overlay;
 
 use crate::mapping::{Rect, TabletArea};
 
@@ -17,6 +18,22 @@ pub struct Monitor {
     pub rect: Rect,
     /// Whether this is the primary monitor.
     pub primary: bool,
+}
+
+/// A monitor marked on screen (frame + big number), used to show which is which.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MonitorMark {
+    /// Number to show: the monitor's 1-based position in the monitor list.
+    pub number: usize,
+    /// The monitor's area on the desktop.
+    pub rect: Rect,
+}
+
+impl MonitorMark {
+    /// Marks for every monitor, numbered 1, 2, 3...
+    pub fn all(monitors: &[Monitor]) -> Vec<Self> {
+        monitors.iter().enumerate().map(|(i, m)| Self { number: i + 1, rect: m.rect }).collect()
+    }
 }
 
 /// One input device belonging to a tablet (the pen tip, the eraser, ...).
@@ -55,6 +72,8 @@ pub trait Backend {
     /// Briefly show a big number on each monitor (1 = first in the list).
     /// Runs in the background; join the handle to wait until it is gone.
     fn identify(&self, monitors: &[Monitor]) -> std::thread::JoinHandle<()>;
+    /// Keep markers on exactly these monitors (empty = none) until called again.
+    fn highlight(&self, marks: &[MonitorMark]);
 }
 
 /// Open the backend for the current session.

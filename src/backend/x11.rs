@@ -1,17 +1,19 @@
 //! Linux X11 backend. Talks to the X server directly (RandR for monitors,
 //! XInput2 for tablets), so no xsetwacom / xinput / xrandr is needed.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt::Display;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use x11rb::connection::Connection;
+use x11rb::protocol::randr;
 use x11rb::protocol::xinput::{self, DeviceClassData, DeviceType, ValuatorMode, XIChangePropertyAux};
-use x11rb::protocol::xproto::{self, AtomEnum, ConnectionExt as _, PropMode};
-use x11rb::protocol::{Event, randr};
+use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, PropMode};
 use x11rb::rust_connection::RustConnection;
 
-use super::{Backend, Monitor, Result, Tablet, TabletDevice};
+use super::x11_overlay::Overlay;
+use super::{Backend, Monitor, MonitorMark, Result, Tablet, TabletDevice};
 use crate::mapping::{self, Rect, TabletArea};
 
 /// XInput "all devices" pseudo device id.
@@ -40,6 +42,8 @@ pub struct X11Backend {
     root: u32,
     /// Interned atoms.
     atoms: Atoms,
+    /// Hover markers; opened on first use.
+    overlay: RefCell<Option<Overlay>>,
 }
 
 /// `.map_err(ctx("monitors"))` turns any error into "monitors: <error>".
@@ -63,19 +67,14 @@ impl X11Backend {
             .map_err(|e| format!("The X server has no RandR 1.5 support: {e}"))?;
 
         let intern = |name: &'static str| -> Result<u32> {
-            Ok(conn
-                .intern_atom(false, name.as_bytes())
-                .map_err(ctx(name))?
-                .reply()
-                .map_err(ctx(name))?
-                .atom)
+            Ok(conn.intern_atom(false, name.as_bytes()).map_err(ctx(name))?.reply().map_err(ctx(name))?.atom)
         };
         let atoms = Atoms {
             ctm: intern("Coordinate Transformation Matrix")?,
             wacom_area: intern("Wacom Tablet Area")?,
             float: intern("FLOAT")?,
         };
-        Ok(Self { conn, root, atoms })
+        Ok(Self { conn, root, atoms, overlay: RefCell::new(None) })
     }
 
     fn atom_name(&self, atom: u32) -> String {
@@ -97,21 +96,24 @@ impl X11Backend {
 
     fn set_property(&self, id: u16, prop: u32, type_: u32, values: Vec<u32>) -> Result<()> {
         let n = values.len() as u32;
-        xinput::xi_change_property(&self.conn, id, PropMode::REPLACE, prop, type_, n, &XIChangePropertyAux::Data32(values))
-            .map_err(|e| e.to_string())?
-            .check()
-            .map_err(|e| e.to_string())
+        xinput::xi_change_property(
+            &self.conn,
+            id,
+            PropMode::REPLACE,
+            prop,
+            type_,
+            n,
+            &XIChangePropertyAux::Data32(values),
+        )
+        .map_err(|e| e.to_string())?
+        .check()
+        .map_err(|e| e.to_string())
     }
 }
 
 impl Backend for X11Backend {
     fn desktop(&self) -> Result<Rect> {
-        let g = self
-            .conn
-            .get_geometry(self.root)
-            .map_err(ctx("desktop size"))?
-            .reply()
-            .map_err(ctx("desktop size"))?;
+        let g = self.conn.get_geometry(self.root).map_err(ctx("desktop size"))?.reply().map_err(ctx("desktop size"))?;
         Ok(Rect { x: 0.0, y: 0.0, w: g.width as f64, h: g.height as f64 })
     }
 
@@ -203,12 +205,30 @@ impl Backend for X11Backend {
     }
 
     fn identify(&self, monitors: &[Monitor]) -> std::thread::JoinHandle<()> {
-        let rects: Vec<Rect> = monitors.iter().map(|m| m.rect).collect();
-        std::thread::spawn(move || {
-            if let Err(e) = show_numbers(&rects, Duration::from_millis(2500)) {
-                eprintln!("identify: {e}");
+        let marks = MonitorMark::all(monitors);
+        std::thread::spawn(move || match Overlay::connect() {
+            Ok(mut overlay) => {
+                overlay.show(&marks);
+                std::thread::sleep(Duration::from_millis(2500));
             }
+            Err(e) => eprintln!("identify: {e}"),
         })
+    }
+
+    fn highlight(&self, marks: &[MonitorMark]) {
+        let mut slot = self.overlay.borrow_mut();
+        if slot.is_none() {
+            if marks.is_empty() {
+                return;
+            }
+            match Overlay::connect() {
+                Ok(o) => *slot = Some(o),
+                Err(e) => return eprintln!("{e}"),
+            }
+        }
+        if let Some(overlay) = slot.as_mut() {
+            overlay.show(marks);
+        }
     }
 }
 
@@ -221,88 +241,6 @@ fn group_name(device: &str) -> String {
         }
     }
     device.to_string()
-}
-
-// ---------------------------------------------------------------------------
-// "Identify screens": a borderless window with a big 7-segment digit on each
-// monitor. Drawn with plain rectangles, so no fonts are needed.
-// ---------------------------------------------------------------------------
-
-/// Size of each identify window, in pixels.
-const ID_W: i16 = 300;
-const ID_H: i16 = 440;
-/// Background colour (0xRRGGBB, TrueColor displays).
-const ID_BG: u32 = 0x3d5afe;
-/// Digit colour.
-const ID_FG: u32 = 0xffffff;
-
-fn show_numbers(monitors: &[Rect], how_long: Duration) -> std::result::Result<(), Box<dyn std::error::Error>> {
-    let (conn, screen) = x11rb::connect(None)?;
-    let root = conn.setup().roots[screen].root;
-    let mut windows = Vec::new();
-    for (i, m) in monitors.iter().enumerate() {
-        let win = conn.generate_id()?;
-        let x = (m.x + (m.w - ID_W as f64) / 2.0) as i16;
-        let y = (m.y + (m.h - ID_H as f64) / 2.0) as i16;
-        let aux = xproto::CreateWindowAux::new()
-            .background_pixel(ID_BG)
-            .override_redirect(1)
-            .event_mask(xproto::EventMask::EXPOSURE);
-        conn.create_window(0, win, root, x, y, ID_W as u16, ID_H as u16, 0, xproto::WindowClass::INPUT_OUTPUT, 0, &aux)?;
-        let gc = conn.generate_id()?;
-        conn.create_gc(gc, win, &xproto::CreateGCAux::new().foreground(ID_FG))?;
-        conn.map_window(win)?;
-        windows.push((win, gc, i + 1));
-    }
-    conn.flush()?;
-
-    let end = Instant::now() + how_long;
-    while Instant::now() < end {
-        while let Some(event) = conn.poll_for_event()? {
-            if let Event::Expose(e) = event {
-                if let Some(&(win, gc, n)) = windows.iter().find(|w| w.0 == e.window) {
-                    conn.poly_fill_rectangle(win, gc, &digit_segments(n))?;
-                    conn.flush()?;
-                }
-            }
-        }
-        std::thread::sleep(Duration::from_millis(30));
-    }
-    for (win, gc, _) in windows {
-        conn.free_gc(gc)?;
-        conn.destroy_window(win)?;
-    }
-    conn.flush()?;
-    Ok(())
-}
-
-/// Rectangles of a 7-segment digit, sized for the identify window.
-fn digit_segments(n: usize) -> Vec<xproto::Rectangle> {
-    let (m, t) = (60i16, 40i16); // margin, stroke thickness
-    let half = (ID_H - 2 * m) / 2;
-    let r = |x: i16, y: i16, w: i16, h: i16| xproto::Rectangle { x, y, width: w as u16, height: h as u16 };
-    // Segments a..g: top, upper-right, lower-right, bottom, lower-left, upper-left, middle.
-    let seg = [
-        r(m, m, ID_W - 2 * m, t),
-        r(ID_W - m - t, m, t, half),
-        r(ID_W - m - t, m + half, t, half),
-        r(m, ID_H - m - t, ID_W - 2 * m, t),
-        r(m, m + half, t, half),
-        r(m, m, t, half),
-        r(m, m + half - t / 2, ID_W - 2 * m, t),
-    ];
-    let on: &[usize] = match n {
-        1 => &[1, 2],
-        2 => &[0, 1, 6, 4, 3],
-        3 => &[0, 1, 6, 2, 3],
-        4 => &[5, 6, 1, 2],
-        5 => &[0, 5, 6, 2, 3],
-        6 => &[0, 5, 6, 4, 2, 3],
-        7 => &[0, 1, 2],
-        8 => &[0, 1, 2, 3, 4, 5, 6],
-        _ => &[0, 1, 2, 3, 5, 6],
-    };
-    on.iter().map(|&i| seg[i]).collect()
 }
 
 #[cfg(test)]

@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+- Hovering over a monitor in the window marks the real screen with a frame and its number.
+- Monitor tooltip with name, resolution and position.
+- App icon in the window and taskbar; icons on buttons.
+- `install.sh` also works from a source checkout (builds first if needed).
+- Security: CI checks, CodeQL scanning, cargo-deny dependency audit, Dependabot,
+  OpenSSF Scorecard, CODEOWNERS, signed release provenance and `SHA256SUMS`, `SECURITY.md`.
+
 ## [0.1.0] - 2026-12-12
 
 First release.

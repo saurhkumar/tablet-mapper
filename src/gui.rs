@@ -3,14 +3,26 @@
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Sense, Stroke, StrokeKind, Vec2};
 
 use crate::actions;
-use crate::backend::{self, Backend, Monitor, Tablet};
+use crate::backend::{self, Backend, Monitor, MonitorMark, Tablet};
 use crate::config::{self, Config, Target};
+use crate::icon;
 use crate::mapping::Rect;
 
 /// Accent colour for the selected monitor(s).
 const ACCENT: Color32 = Color32::from_rgb(0x3d, 0x5a, 0xfe);
 /// Tallest the monitor layout drawing may be, in points.
 const LAYOUT_MAX_H: f32 = 180.0;
+/// Window icon size, in pixels.
+const ICON_SIZE: u32 = 128;
+
+/// What the pointer is over this frame, to mark on the real screens.
+#[derive(Clone, Copy, PartialEq)]
+enum Hover {
+    /// One monitor, by index in `App::monitors`.
+    Monitor(usize),
+    /// The "All monitors" choice.
+    All,
+}
 
 /// Message shown at the bottom of the window.
 struct Status {
@@ -43,11 +55,11 @@ pub fn run() -> Result<(), String> {
             .with_title("Tablet Mapper")
             .with_app_id("tablet-mapper")
             .with_inner_size([560.0, 460.0])
-            .with_min_inner_size([420.0, 380.0]),
+            .with_min_inner_size([420.0, 380.0])
+            .with_icon(egui::IconData { rgba: icon::rgba(ICON_SIZE), width: ICON_SIZE, height: ICON_SIZE }),
         ..Default::default()
     };
-    eframe::run_native("Tablet Mapper", options, Box::new(|_cc| Ok(Box::new(App::new()))))
-        .map_err(|e| e.to_string())
+    eframe::run_native("Tablet Mapper", options, Box::new(|_cc| Ok(Box::new(App::new())))).map_err(|e| e.to_string())
 }
 
 impl App {
@@ -121,7 +133,8 @@ impl App {
     }
 
     /// Draw the monitors to scale; clicking one selects it.
-    fn monitor_layout(&mut self, ui: &mut egui::Ui) {
+    /// Returns the index of the monitor under the pointer.
+    fn monitor_layout(&mut self, ui: &mut egui::Ui) -> Option<usize> {
         let avail = ui.available_width();
         let scale = (avail / self.desktop.w as f32).min(LAYOUT_MAX_H / self.desktop.h as f32);
         let size = Vec2::new(avail, self.desktop.h as f32 * scale);
@@ -138,6 +151,7 @@ impl App {
 
         let visuals = ui.visuals().clone();
         let mut clicked = None;
+        let mut hovered_index = None;
         for (i, m) in self.monitors.iter().enumerate() {
             let rect = to_screen(&m.rect);
             let selected = match &self.cfg.target {
@@ -145,6 +159,9 @@ impl App {
                 Target::Monitor(name) => name == &m.name,
             };
             let hovered = response.hover_pos().is_some_and(|p| rect.contains(p));
+            if hovered {
+                hovered_index = Some(i);
+            }
             let fill = match (selected, hovered) {
                 (true, _) => ACCENT,
                 (false, true) => visuals.widgets.hovered.bg_fill,
@@ -152,12 +169,42 @@ impl App {
             };
             let text = if selected { Color32::WHITE } else { visuals.text_color() };
             painter.rect_filled(rect, CornerRadius::same(6), fill);
-            painter.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0, visuals.widgets.noninteractive.fg_stroke.color), StrokeKind::Inside);
-            painter.text(rect.center() - Vec2::new(0.0, 14.0), Align2::CENTER_CENTER, format!("{}", i + 1), FontId::proportional(26.0), text);
+            painter.rect_stroke(
+                rect,
+                CornerRadius::same(6),
+                Stroke::new(1.0, visuals.widgets.noninteractive.fg_stroke.color),
+                StrokeKind::Inside,
+            );
+            painter.text(
+                rect.left_top() + Vec2::new(10.0, 8.0),
+                Align2::LEFT_TOP,
+                "🖥",
+                FontId::proportional(16.0),
+                text,
+            );
+            painter.text(
+                rect.center() - Vec2::new(0.0, 14.0),
+                Align2::CENTER_CENTER,
+                format!("{}", i + 1),
+                FontId::proportional(26.0),
+                text,
+            );
             let primary = if m.primary { " ★" } else { "" };
             let small = FontId::proportional(13.0);
-            painter.text(rect.center() + Vec2::new(0.0, 12.0), Align2::CENTER_CENTER, format!("{}{primary}", m.name), small.clone(), text);
-            painter.text(rect.center() + Vec2::new(0.0, 28.0), Align2::CENTER_CENTER, format!("{}×{}", m.rect.w, m.rect.h), small, text);
+            painter.text(
+                rect.center() + Vec2::new(0.0, 12.0),
+                Align2::CENTER_CENTER,
+                format!("{}{primary}", m.name),
+                small.clone(),
+                text,
+            );
+            painter.text(
+                rect.center() + Vec2::new(0.0, 28.0),
+                Align2::CENTER_CENTER,
+                format!("{}×{}", m.rect.w, m.rect.h),
+                small,
+                text,
+            );
             if response.clicked() && response.interact_pointer_pos().is_some_and(|p| rect.contains(p)) {
                 clicked = Some(m.name.clone());
             }
@@ -165,6 +212,33 @@ impl App {
         if let Some(name) = clicked {
             self.cfg.target = Target::Monitor(name);
         }
+        if let Some(i) = hovered_index {
+            let m = &self.monitors[i];
+            response.on_hover_ui_at_pointer(|ui| {
+                ui.strong(format!("🖥 Monitor {} · {}", i + 1, m.name));
+                ui.label(format!(
+                    "{}×{} at {}, {}{}",
+                    m.rect.w,
+                    m.rect.h,
+                    m.rect.x,
+                    m.rect.y,
+                    if m.primary { " · primary" } else { "" }
+                ));
+                ui.weak("Marked on the real screen. Click to select.");
+            });
+        }
+        hovered_index
+    }
+
+    /// Mark the hovered monitor(s) on the real screens; clear when nothing is hovered.
+    fn show_hover(&mut self, hover: Option<Hover>) {
+        let Some(b) = &self.backend else { return };
+        let marks = match hover {
+            None => Vec::new(),
+            Some(Hover::All) => MonitorMark::all(&self.monitors),
+            Some(Hover::Monitor(i)) => MonitorMark::all(&self.monitors).into_iter().skip(i).take(1).collect(),
+        };
+        b.highlight(&marks);
     }
 }
 
@@ -177,6 +251,7 @@ impl eframe::App for App {
             ui.add_space(4.0);
         });
 
+        let mut hover = None;
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
 
@@ -190,7 +265,7 @@ impl eframe::App for App {
 
             // Tablet picker.
             ui.horizontal(|ui| {
-                ui.label("Tablet:");
+                ui.label("✏ Tablet:");
                 let current = self.cfg.tablet.clone().unwrap_or_else(|| "(none found)".into());
                 egui::ComboBox::from_id_salt("tablet").width(300.0).selected_text(current).show_ui(ui, |ui| {
                     for t in &self.tablets {
@@ -206,25 +281,35 @@ impl eframe::App for App {
             ui.separator();
             ui.label("Click a monitor, or choose below:");
             if !self.monitors.is_empty() {
-                self.monitor_layout(ui);
+                hover = self.monitor_layout(ui).map(Hover::Monitor);
             }
 
             // Same choice as radio buttons.
             ui.horizontal_wrapped(|ui| {
-                ui.radio_value(&mut self.cfg.target, Target::All, "All monitors");
+                if ui.radio_value(&mut self.cfg.target, Target::All, "All monitors").hovered() {
+                    hover = Some(Hover::All);
+                }
                 for (i, m) in self.monitors.iter().enumerate() {
-                    ui.radio_value(&mut self.cfg.target, Target::Monitor(m.name.clone()), format!("{}: {}", i + 1, m.name));
+                    let label = format!("{}: {}", i + 1, m.name);
+                    if ui.radio_value(&mut self.cfg.target, Target::Monitor(m.name.clone()), label).hovered() {
+                        hover = Some(Hover::Monitor(i));
+                    }
                 }
             });
 
-            ui.checkbox(&mut self.cfg.keep_aspect, "Keep tablet aspect ratio (no stretching)")
-                .on_hover_text("Circles stay round. A thin strip of the tablet goes unused so its shape matches the screen.");
+            ui.checkbox(&mut self.cfg.keep_aspect, "Keep tablet aspect ratio (no stretching)").on_hover_text(
+                "Circles stay round. A thin strip of the tablet goes unused so its shape matches the screen.",
+            );
 
             let before = self.autostart;
             ui.checkbox(&mut self.autostart, "Re-apply my mapping when I log in");
             if self.autostart != before {
                 match config::set_autostart(self.autostart) {
-                    Ok(()) => self.set_info(if self.autostart { "Will re-apply at login." } else { "Login re-apply turned off." }),
+                    Ok(()) => self.set_info(if self.autostart {
+                        "Will re-apply at login."
+                    } else {
+                        "Login re-apply turned off."
+                    }),
                     Err(e) => {
                         self.autostart = before;
                         self.set_error(e);
@@ -234,19 +319,21 @@ impl eframe::App for App {
 
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if ui.button("Identify screens").clicked() {
+                if ui.button("🔍 Identify screens").clicked() {
                     if let Some(b) = &self.backend {
                         let _ = b.identify(&self.monitors);
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let can_apply = self.backend.is_some() && !self.tablets.is_empty();
-                    let apply = egui::Button::new(egui::RichText::new("  Apply  ").strong().color(Color32::WHITE)).fill(ACCENT);
+                    let apply = egui::Button::new(egui::RichText::new("  ✔ Apply  ").strong().color(Color32::WHITE))
+                        .fill(ACCENT);
                     if ui.add_enabled(can_apply, apply).clicked() {
                         self.apply();
                     }
                 });
             });
         });
+        self.show_hover(hover);
     }
 }
