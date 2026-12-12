@@ -2,8 +2,6 @@
 //! Soft charcoal (dark) and warm paper (light) backgrounds, muted accents,
 //! and no pure white-on-black text, to be easy on the eyes.
 
-use std::process::Command;
-
 use eframe::egui::{Color32, Stroke, Visuals};
 use serde::{Deserialize, Serialize};
 
@@ -182,14 +180,23 @@ pub fn visuals(dark: bool, accent: Accent) -> Visuals {
 }
 
 /// Ask the desktop whether it prefers dark. `None` if it cannot tell.
-/// Runs two fixed, read-only queries; nothing user-supplied is passed.
+/// Linux: two fixed, read-only queries; nothing user-supplied is passed.
+/// Windows / macOS: `None`, because the GUI library reads the system theme itself there.
 pub fn system_prefers_dark() -> Option<bool> {
-    portal_prefers_dark().or_else(gnome_prefers_dark)
+    #[cfg(target_os = "linux")]
+    {
+        portal_prefers_dark().or_else(gnome_prefers_dark)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
 }
 
 /// The cross-desktop setting (GNOME, KDE, ...) via the freedesktop portal.
+#[cfg(target_os = "linux")]
 fn portal_prefers_dark() -> Option<bool> {
-    let out = Command::new("dbus-send")
+    let out = std::process::Command::new("dbus-send")
         .args([
             "--session",
             "--print-reply=literal",
@@ -211,8 +218,12 @@ fn portal_prefers_dark() -> Option<bool> {
 }
 
 /// GNOME's own setting, for desktops without the portal.
+#[cfg(target_os = "linux")]
 fn gnome_prefers_dark() -> Option<bool> {
-    let out = Command::new("gsettings").args(["get", "org.gnome.desktop.interface", "color-scheme"]).output().ok()?;
+    let out = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+        .output()
+        .ok()?;
     let value = String::from_utf8_lossy(&out.stdout);
     out.status.success().then(|| value.contains("dark"))
 }

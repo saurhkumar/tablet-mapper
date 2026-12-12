@@ -1,7 +1,10 @@
 //! The interface every platform backend implements, plus the shared data types.
 //! Only X11 exists today; Wayland / Windows / macOS can be added beside it.
 
+pub mod otd;
+#[cfg(target_os = "linux")]
 pub mod x11;
+#[cfg(target_os = "linux")]
 mod x11_overlay;
 
 use crate::mapping::{Rect, TabletArea};
@@ -39,6 +42,7 @@ impl MonitorMark {
 }
 
 /// What kind of tool an input device is.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))] // OpenTabletDriver only reports pens
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ToolKind {
     /// Pen tip / stylus.
@@ -53,6 +57,7 @@ pub enum ToolKind {
     Other,
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 impl ToolKind {
     /// Guess the tool from a device name such as "Wacom One by Wacom M Pen eraser".
     pub fn from_device_name(name: &str) -> Self {
@@ -74,7 +79,7 @@ impl ToolKind {
     pub fn label(self) -> &'static str {
         match self {
             ToolKind::Pen => "✏ Pen",
-            ToolKind::Eraser => "⌫ Eraser",
+            ToolKind::Eraser => "◻ Eraser",
             ToolKind::Touch => "👆 Touch",
             ToolKind::Puck => "🖱 Puck",
             ToolKind::Other => "◇ Tool",
@@ -119,6 +124,21 @@ impl Tablet {
 
 /// What a platform must provide.
 pub trait Backend {
+    /// Short name shown to the user, e.g. "X11".
+    fn name(&self) -> &'static str;
+    /// Whether `identify` / `highlight` can draw on the real screens.
+    fn can_mark_screens(&self) -> bool {
+        true
+    }
+    /// Whether `map_tablet` honours `keep_aspect` (otherwise the driver has its own option).
+    fn handles_aspect(&self) -> bool {
+        true
+    }
+    /// Whether scanning is cheap enough to repeat every few seconds
+    /// (to notice tablets being plugged in without pressing Refresh).
+    fn cheap_scan(&self) -> bool {
+        true
+    }
     /// The whole desktop (all monitors together), in pixels.
     fn desktop(&self) -> Result<Rect>;
     /// Connected monitors, sorted left-to-right then top-to-bottom.
@@ -137,14 +157,33 @@ pub trait Backend {
     fn highlight(&self, marks: &[MonitorMark]);
 }
 
-/// Open the backend for the current session.
+/// Open the backend for the current system:
+/// - Linux X11: talk to the X server directly (nothing else needed).
+/// - Linux Wayland: OpenTabletDriver if installed (X11 changes would do
+///   nothing there); otherwise X11 anyway, so tablets and monitors still show.
+/// - Windows / macOS: OpenTabletDriver.
 pub fn open() -> Result<Box<dyn Backend>> {
-    Ok(Box::new(x11::X11Backend::connect()?))
+    #[cfg(target_os = "linux")]
+    {
+        if is_wayland_session()
+            && let Some(b) = otd::OtdBackend::find()
+        {
+            return Ok(Box::new(b));
+        }
+        Ok(Box::new(x11::X11Backend::connect()?))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        match otd::OtdBackend::find() {
+            Some(b) => Ok(Box::new(b)),
+            None => Err(otd::not_found_message()),
+        }
+    }
 }
 
-/// True when the user is in a Wayland session, where X11 mapping has no effect.
+/// True when the user is in a Linux Wayland session, where X11 mapping has no effect.
 pub fn is_wayland_session() -> bool {
-    std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v.eq_ignore_ascii_case("wayland"))
+    cfg!(target_os = "linux") && std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v.eq_ignore_ascii_case("wayland"))
 }
 
 #[cfg(test)]

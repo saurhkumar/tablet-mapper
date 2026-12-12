@@ -4,7 +4,7 @@
 [![codeql](https://github.com/saurhkumar/tablet-mapper/actions/workflows/codeql.yml/badge.svg)](https://github.com/saurhkumar/tablet-mapper/actions/workflows/codeql.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/saurhkumar/tablet-mapper/badge)](https://scorecard.dev/viewer/?uri=github.com/saurhkumar/tablet-mapper)
 
-**Map your pen tablet to one monitor, or all of them, on Linux.**
+**Map your pen tablet to one monitor, or all of them, on Linux, Windows and macOS.**
 
 With several monitors, a pen tablet normally covers the whole desktop. Your pen
 strokes get squashed across two or three screens, and reaching the right monitor is
@@ -13,9 +13,11 @@ covers only that screen.
 
 ![Tablet Mapper window](docs/screenshot.png)
 
-- **One small file.** A single ~6 MB program. You don't need Python, xsetwacom or
-  xinput installed.
-- **Finds your tablet and monitors** automatically and draws your monitor layout to scale.
+- **One small file.** A single ~6 MB program. On Linux with X11, it needs nothing
+  else: no Python, xsetwacom or xinput.
+- **Finds your tablets and monitors** automatically. Each tablet appears as a card
+  showing its tools (pen, eraser, touch) and where it's mapped right now. Plug a
+  tablet in or out and the list updates by itself.
 - **One monitor or all monitors.** Click the monitor you want, then Apply.
 - **No stretching.** "Keep aspect ratio" keeps circles round when the tablet's shape
   differs from the monitor's.
@@ -28,16 +30,36 @@ covers only that screen.
 
 ## Supported systems
 
-| System | Status |
-|---|---|
-| Linux, X11 session (e.g. "Ubuntu on Xorg") | ✅ Supported |
-| Linux, Wayland session (default on newer Ubuntu and Fedora) | 🚧 Planned |
-| Windows, macOS | 🚧 Planned |
+| System | How it maps the tablet | Needs | Status |
+|---|---|---|---|
+| Linux, X11 session (e.g. "Ubuntu on Xorg") | Directly, through the X server | Nothing | ✅ Tested |
+| Linux, Wayland session | Through [OpenTabletDriver] | OpenTabletDriver | 🧪 Experimental |
+| Windows 10 / 11 | Through [OpenTabletDriver] | OpenTabletDriver | 🧪 Experimental |
+| macOS 11+ (Intel and Apple Silicon) | Through [OpenTabletDriver] | OpenTabletDriver | 🧪 Experimental |
 
-**Tablets:** anything that shows up as an absolute pen device. That covers Wacom,
-Huion, XP-Pen, Gaomon and most others. On Wacom tablets, "keep aspect ratio" uses
-a slightly smaller area of the tablet. On other brands it leaves a thin strip of
-the screen unused instead.
+[OpenTabletDriver]: https://opentabletdriver.net
+
+**Why OpenTabletDriver on Windows and macOS?** Those systems have no built-in
+setting that another program can change to map a tablet to a monitor. That job
+belongs to each brand's own driver (the Wacom, Huion or XP-Pen control panel), and
+those drivers have no public way for other apps to change it. OpenTabletDriver is a
+free, open-source driver for Wacom, Huion, XP-Pen, Gaomon and many more, and it can
+be controlled by other programs. Tablet Mapper drives it for you. Note that
+OpenTabletDriver usually replaces the brand's own driver. See its install guide.
+
+"Experimental" means the code is built and type-checked for these systems, and its
+OpenTabletDriver handling is tested against recorded output, but it hasn't been
+tried on real Windows or Mac hardware yet. Reports are very welcome.
+
+**Tablets:** on Linux X11, anything that shows up as an absolute pen device. That
+covers Wacom, Huion, XP-Pen, Gaomon and most others. Elsewhere, anything
+OpenTabletDriver supports.
+
+**Keep aspect ratio:** on Wacom tablets under Linux X11, Tablet Mapper uses a
+slightly smaller area of the tablet. On other brands it leaves a thin strip of the
+screen unused instead. With OpenTabletDriver, use its own "Lock aspect ratio" option.
+
+**On-screen monitor markers** (hover and Identify screens) are Linux X11 only, for now.
 
 Tested on:
 
@@ -55,8 +77,9 @@ Run this in a terminal:
 echo $XDG_SESSION_TYPE
 ```
 
-If it prints `wayland` and you use Ubuntu, log out. On the login screen, click the
-gear icon ⚙ and choose **"Ubuntu on Xorg"**.
+If it prints `wayland`, either install [OpenTabletDriver] (Tablet Mapper then uses
+it automatically), or, on Ubuntu, log out, click the gear icon ⚙ on the login
+screen, and choose **"Ubuntu on Xorg"**.
 
 ## Install
 
@@ -82,13 +105,47 @@ This installs to `~/.local/bin` and adds a menu entry. To remove it, run `./inst
 
 If you'd rather not install anything, just run the program directly: `./tablet-mapper`.
 
+### Windows
+
+1. Install and start [OpenTabletDriver] by following its Windows guide. Check that
+   your pen moves the cursor.
+2. Download `tablet-mapper-<version>-windows-x86_64.zip`, unzip it, and run
+   `tablet-mapper.exe`.
+
+The program isn't code-signed, because signing certificates cost money. Windows
+SmartScreen may therefore say "Windows protected your PC". Click **More info → Run
+anyway**. To confirm the file is genuine, see [Security](#security).
+
+### macOS
+
+1. Install and start [OpenTabletDriver] by following its macOS guide. Check that
+   your pen moves the cursor.
+2. Download `tablet-mapper-<version>-macos-universal.zip`, unzip it, and move
+   **Tablet Mapper.app** to *Applications*.
+
+The app isn't notarized by Apple, which needs a paid developer account. The first
+time, **right-click the app → Open → Open**. If macOS says the app "is damaged",
+run `xattr -dr com.apple.quarantine "/Applications/Tablet Mapper.app"` once.
+
+### OpenTabletDriver in an unusual place
+
+Tablet Mapper looks for OpenTabletDriver's console program
+(`OpenTabletDriver.Console`) on your `PATH` and in the usual install folders. If it
+isn't found, set `TABLET_MAPPER_OTD` to its full path. For example, in Windows
+PowerShell:
+
+```powershell
+setx TABLET_MAPPER_OTD "C:\Tools\OpenTabletDriver\OpenTabletDriver.Console.exe"
+```
+
 ## Usage
 
-1. Plug in your tablet and open **Tablet Mapper**.
+1. Plug in your tablet and open **Tablet Mapper**. It appears as a card. If you
+   have several tablets, click the one you want to set up.
 2. Click the monitor you want, or choose **All monitors**.
    Not sure which one is which? Hover over a monitor, and the real screen lights up
    with its number.
-3. Click **Apply**.
+3. Check the line above the button ("Apply will map … ➡ …"), then click **Apply**.
 
 Tick **"Re-apply my mapping when I log in"** to make the choice stick across reboots.
 
@@ -126,27 +183,44 @@ the output of `xinput list`.
 Linux resets the tablet when it reconnects. Click **Apply** again, or run
 `tablet-mapper --apply-saved`. Automatic re-apply on reconnect is planned.
 
-**Nothing happens when I click Apply**
+**Nothing happens when I click Apply (Linux)**
 You are probably in a Wayland session. See [Am I on X11 or Wayland?](#am-i-on-x11-or-wayland).
+
+**"OpenTabletDriver was not found" or "is installed but not running"**
+Start OpenTabletDriver first: its background service must be running. If it's
+installed somewhere unusual, set `TABLET_MAPPER_OTD`. See
+[OpenTabletDriver in an unusual place](#opentabletdriver-in-an-unusual-place).
+
+**A newly plugged-in tablet doesn't appear (OpenTabletDriver)**
+Click **Refresh**. With OpenTabletDriver, the list isn't updated automatically.
 
 **The pen moves on the wrong monitor**
 Hover over each monitor in the window to see which real screen lights up, then select that one.
 
 **Where are my settings?**
-Settings are saved in `~/.config/tablet-mapper/config.json`. The login entry is at
-`~/.config/autostart/tablet-mapper.desktop`.
+
+| System | Settings | "Re-apply at login" entry |
+|---|---|---|
+| Linux | `~/.config/tablet-mapper/config.json` | `~/.config/autostart/tablet-mapper.desktop` |
+| Windows | `%APPDATA%\tablet-mapper\config.json` | Registry: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `TabletMapper` |
+| macOS | `~/Library/Application Support/tablet-mapper/config.json` | `~/Library/LaunchAgents/io.github.saurhkumar.tablet-mapper.plist` |
 
 ## How it works
 
-Tablet Mapper talks to the X server directly. It reads the monitor layout from
+On Linux X11, Tablet Mapper talks to the X server directly. It reads the monitor layout from
 RandR and finds pen devices through XInput 2. It then sets the pen's standard
 *Coordinate Transformation Matrix*, the same setting `xinput map-to-output` changes.
 On Wacom tablets it also sets the *Wacom Tablet Area* setting, which is used for
 "keep aspect ratio."
 
+
+On Windows, macOS and Linux Wayland, Tablet Mapper runs OpenTabletDriver's console
+program with a few fixed commands: `gettablets`, `listdisplays`, `getareas` and
+`maptodisplayindex`. OpenTabletDriver then works out the exact screen area itself.
+
 ## Build from source
 
-You need [Rust](https://rustup.rs) 1.88 or newer.
+You need [Rust](https://rustup.rs) 1.95 or newer (`rustup update`).
 
 ```sh
 git clone <this repository>
@@ -188,7 +262,8 @@ src/
 └── backend/
     ├── mod.rs       # the interface every platform implements
     ├── x11.rs       # Linux X11 support
-    └── x11_overlay.rs  # on-screen monitor markers
+    ├── x11_overlay.rs  # on-screen monitor markers (X11)
+    └── otd.rs       # Windows / macOS / Wayland, via OpenTabletDriver
 ```
 
 New platforms, such as Wayland, Windows or macOS, go in `src/backend/` and implement

@@ -5,6 +5,20 @@
 /// A colour as 0xRRGGBB.
 type Rgb = u32;
 
+/// How a shape is filled.
+#[derive(Clone, Copy)]
+enum Fill {
+    /// One colour.
+    Solid(Rgb),
+    /// Top-to-bottom gradient across the shape.
+    Vertical {
+        /// Colour at the top edge.
+        top: Rgb,
+        /// Colour at the bottom edge.
+        bottom: Rgb,
+    },
+}
+
 /// One shape of the icon, in 64x64 icon units.
 enum Shape {
     /// Rounded rectangle.
@@ -13,8 +27,8 @@ enum Shape {
         rect: [f32; 4],
         /// Corner radius.
         radius: f32,
-        /// Fill colour.
-        color: Rgb,
+        /// How it is filled.
+        fill: Fill,
     },
     /// Filled polygon.
     Polygon {
@@ -25,20 +39,45 @@ enum Shape {
     },
 }
 
+const fn rect(x: f32, y: f32, w: f32, h: f32, radius: f32, color: Rgb) -> Shape {
+    Shape::RoundRect { rect: [x, y, w, h], radius, fill: Fill::Solid(color) }
+}
+
+/// Same shapes as packaging/tablet-mapper.svg, bottom to top.
 const SHAPES: &[Shape] = &[
-    Shape::RoundRect { rect: [4.0, 6.0, 56.0, 32.0], radius: 3.0, color: 0x3d5afe },
-    Shape::RoundRect { rect: [8.0, 10.0, 22.0, 24.0], radius: 1.5, color: 0xffffff },
-    Shape::RoundRect { rect: [34.0, 10.0, 22.0, 24.0], radius: 1.5, color: 0xc5cae9 },
-    Shape::RoundRect { rect: [10.0, 44.0, 44.0, 16.0], radius: 3.0, color: 0x263238 },
-    Shape::RoundRect { rect: [14.0, 47.0, 36.0, 10.0], radius: 1.5, color: 0x455a64 },
-    Shape::Polygon { points: &[[40.0, 56.0], [52.0, 42.0], [55.0, 45.0], [43.0, 59.0]], color: 0xffca28 },
-    Shape::Polygon { points: &[[40.0, 56.0], [43.0, 59.0], [38.5, 60.5]], color: 0x263238 },
+    // Tile.
+    Shape::RoundRect {
+        rect: [4.0, 4.0, 56.0, 56.0],
+        radius: 13.0,
+        fill: Fill::Vertical { top: 0x5fa58c, bottom: 0x3a7491 },
+    },
+    // Mapping beam: tablet area to the chosen monitor.
+    Shape::Polygon { points: &[[12.5, 25.0], [29.5, 25.0], [48.0, 39.0], [16.0, 39.0]], color: 0x9fd0c0 },
+    // Monitors: chosen (bright) and other (dim).
+    rect(11.0, 12.0, 20.0, 13.0, 2.0, 0xffffff),
+    rect(34.0, 12.0, 20.0, 13.0, 2.0, 0xbfdcd6),
+    // Tablet and its active area.
+    rect(11.0, 36.0, 42.0, 19.0, 3.5, 0x1d2a30),
+    rect(15.0, 39.0, 34.0, 13.0, 1.5, 0x2f4650),
+    // Pen: body, wooden tip, lead.
+    Shape::Polygon { points: &[[36.0, 49.0], [48.0, 30.0], [52.0, 32.5], [40.0, 51.5]], color: 0xffca28 },
+    Shape::Polygon { points: &[[36.0, 49.0], [40.0, 51.5], [34.2, 55.0]], color: 0xf4f1ea },
+    Shape::Polygon { points: &[[35.3, 53.3], [36.4, 54.0], [34.2, 55.0]], color: 0x1d2a30 },
 ];
 
 impl Shape {
-    fn color(&self) -> Rgb {
+    /// Colour of the shape at height `y`.
+    fn color_at(&self, y: f32) -> Rgb {
         match self {
-            Shape::RoundRect { color, .. } | Shape::Polygon { color, .. } => *color,
+            Shape::Polygon { color, .. } | Shape::RoundRect { fill: Fill::Solid(color), .. } => *color,
+            Shape::RoundRect { rect: [_, top_y, _, h], fill: Fill::Vertical { top, bottom }, .. } => {
+                let t = ((y - top_y) / h).clamp(0.0, 1.0);
+                let mix = |shift: u32| {
+                    let (a, b) = (((top >> shift) & 0xff) as f32, ((bottom >> shift) & 0xff) as f32);
+                    ((a + (b - a) * t).round() as u32) << shift
+                };
+                mix(16) | mix(8) | mix(0)
+            }
         }
     }
 
@@ -80,7 +119,7 @@ pub fn rgba(size: u32) -> Vec<u8> {
                     let y = (py as f32 + (sy as f32 + 0.5) / SAMPLES as f32) * scale;
                     // Topmost shape wins (shapes are opaque).
                     if let Some(shape) = SHAPES.iter().rev().find(|s| s.contains(x, y)) {
-                        let c = shape.color();
+                        let c = shape.color_at(y);
                         acc[0] += ((c >> 16) & 0xff) as f32;
                         acc[1] += ((c >> 8) & 0xff) as f32;
                         acc[2] += (c & 0xff) as f32;
@@ -112,7 +151,9 @@ mod tests {
         assert_eq!(px.len(), 64 * 64 * 4);
         let at = |x: usize, y: usize| &px[(y * 64 + x) * 4..(y * 64 + x) * 4 + 4];
         assert_eq!(at(0, 0), [0, 0, 0, 0]); // transparent corner
-        assert_eq!(at(20, 20), [0xff, 0xff, 0xff, 0xff]); // left screen
-        assert_eq!(at(5, 20), [0x3d, 0x5a, 0xfe, 0xff]); // monitor frame
+        assert_eq!(at(20, 18), [0xff, 0xff, 0xff, 0xff]); // chosen monitor
+        assert_eq!(at(25, 50)[..3], [0x2f, 0x46, 0x50]); // tablet active area
+        let (top, bottom) = (at(32, 6), at(32, 58)); // gradient tile
+        assert!(top[1] > bottom[1] && top[2] < bottom[2], "{top:?} {bottom:?}");
     }
 }

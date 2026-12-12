@@ -136,7 +136,7 @@ impl App {
         let removed: Vec<&String> = old.iter().filter(|n| !new.contains(n)).collect();
         let message = if announce {
             Some(match tablets.len() {
-                0 => "No pen tablet found yet. Plug one in: it will show up here by itself.".to_string(),
+                0 => "No pen tablet found yet. Plug one in.".to_string(),
                 n => format!(
                     "Found {n} tablet{} and {} monitor{}.",
                     if n == 1 { "" } else { "s" },
@@ -265,6 +265,7 @@ impl App {
         }
         if let Some(i) = hovered_index {
             let m = &self.monitors[i];
+            let marks = self.backend.as_ref().is_some_and(|b| b.can_mark_screens());
             response.on_hover_ui_at_pointer(|ui| {
                 ui.strong(format!("🖥 Monitor {} · {}", i + 1, m.name));
                 ui.label(format!(
@@ -275,7 +276,7 @@ impl App {
                     m.rect.y,
                     if m.primary { " · primary" } else { "" }
                 ));
-                ui.weak("Marked on the real screen. Click to select.");
+                ui.weak(if marks { "Marked on the real screen. Click to select." } else { "Click to select." });
             });
         }
         hovered_index
@@ -285,7 +286,11 @@ impl App {
     fn tablet_list(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.strong(format!("Tablets ({} found)", self.tablets.len()));
-            ui.weak("· plug in or out any time, the list updates itself");
+            if self.backend.as_ref().is_some_and(|b| b.cheap_scan()) {
+                ui.weak("· plug in or out any time, the list updates itself");
+            } else {
+                ui.weak("· press Refresh after plugging a tablet in");
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("⟳ Refresh").clicked() {
                     self.refresh(true);
@@ -333,7 +338,7 @@ impl App {
                             for kind in t.tools() {
                                 ui.label(egui::RichText::new(kind.label()).small());
                             }
-                            let now = self.mapped.get(i).copied().unwrap_or(MappedTo::Custom);
+                            let now = self.mapped.get(i).copied().unwrap_or(MappedTo::Unknown);
                             ui.weak(format!("·  Now: {}", actions::mapping_label(now, &self.monitors)));
                         });
                     });
@@ -369,7 +374,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             ui.label("Apply will map");
             ui.strong(format!("✏ {}", self.tablets[index].name));
-            ui.label("→");
+            ui.label("➡");
             ui.strong(format!("🖥 {}", actions::mapping_label(target, &self.monitors)));
             if self.mapped.get(index) == Some(&target) {
                 ui.weak("(already active)");
@@ -397,7 +402,9 @@ impl App {
                 if self.look.checked_at.is_none_or(|t| t.elapsed() >= THEME_RECHECK) {
                     self.look.checked_at = Some(Instant::now());
                     // Unknown desktops: keep the current choice (dark at first start).
-                    self.look.dark = theme::system_prefers_dark().unwrap_or(self.look.dark);
+                    self.look.dark = theme::system_prefers_dark()
+                        .or_else(|| ctx.system_theme().map(|t| t == egui::Theme::Dark))
+                        .unwrap_or(self.look.dark);
                 }
                 ctx.request_repaint_after(THEME_RECHECK);
                 self.look.dark
@@ -454,15 +461,24 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.update_look(&ctx);
-        if self.scanned_at.elapsed() >= RESCAN {
-            self.refresh(false);
+        if self.backend.as_ref().is_some_and(|b| b.cheap_scan()) {
+            if self.scanned_at.elapsed() >= RESCAN {
+                self.refresh(false);
+            }
+            ctx.request_repaint_after(RESCAN);
         }
-        ctx.request_repaint_after(RESCAN);
 
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.add_space(4.0);
             let color = if self.status.is_error { ui.visuals().error_fg_color } else { ui.visuals().text_color() };
-            ui.colored_label(color, &self.status.text);
+            ui.horizontal(|ui| {
+                ui.colored_label(color, &self.status.text);
+                if let Some(b) = &self.backend {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.weak(format!("via {}", b.name()));
+                    });
+                }
+            });
             ui.add_space(4.0);
         });
 
@@ -471,11 +487,12 @@ impl eframe::App for App {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
 
-                if backend::is_wayland_session() {
+                let on_x11 = self.backend.as_ref().is_some_and(|b| b.name() == "X11");
+            if backend::is_wayland_session() && on_x11 {
                     ui.colored_label(
                         ui.visuals().warn_fg_color,
-                        "⚠ This is a Wayland session. Mapping currently works only on X11 \
-                     (choose \"Ubuntu on Xorg\" at the login screen). Wayland support is planned.",
+                        "⚠ This is a Wayland session, where Tablet Mapper can't change the mapping by itself. \
+                     Install OpenTabletDriver (opentabletdriver.net), or choose \"Ubuntu on Xorg\" at the login screen.",
                     );
                 }
 
@@ -483,7 +500,8 @@ impl eframe::App for App {
 
                 ui.separator();
                 ui.strong("Monitors");
-                ui.weak("Hover to see which screen is which; click to choose.");
+                let can_mark = self.backend.as_ref().is_some_and(|b| b.can_mark_screens());
+            ui.weak(if can_mark { "Hover to see which screen is which; click to choose." } else { "Click to choose." });
                 if !self.monitors.is_empty() {
                     hover = self.monitor_layout(ui).map(Hover::Monitor);
                 }
@@ -501,9 +519,13 @@ impl eframe::App for App {
                     }
                 });
 
-                ui.checkbox(&mut self.cfg.keep_aspect, "Keep tablet aspect ratio (no stretching)").on_hover_text(
-                    "Circles stay round. A thin strip of the tablet goes unused so its shape matches the screen.",
-                );
+                if self.backend.as_ref().is_none_or(|b| b.handles_aspect()) {
+                    ui.checkbox(&mut self.cfg.keep_aspect, "Keep tablet aspect ratio (no stretching)").on_hover_text(
+                        "Circles stay round. A thin strip of the tablet goes unused so its shape matches the screen.",
+                    );
+                } else {
+                    ui.weak("Aspect ratio: use \"Lock aspect ratio\" in OpenTabletDriver's own window.");
+                }
 
                 let before = self.autostart;
                 ui.checkbox(&mut self.autostart, "Re-apply my mapping when I log in");
@@ -527,7 +549,8 @@ impl eframe::App for App {
                 self.summary(ui);
 
                 ui.horizontal(|ui| {
-                    if ui.button("🔍 Identify screens").clicked()
+                    if can_mark
+                        && ui.button("🔍 Identify screens").clicked()
                         && let Some(b) = &self.backend
                     {
                         let _ = b.identify(&self.marks());

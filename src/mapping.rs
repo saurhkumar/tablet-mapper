@@ -1,3 +1,6 @@
+// Only the Linux X11 backend computes mappings itself; elsewhere the driver does.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+
 //! Pure mapping maths: turns "this tablet onto that screen region" into the
 //! values the display server needs. No I/O here, so it is easy to unit-test.
 

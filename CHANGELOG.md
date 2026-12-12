@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+- **Windows and macOS support (experimental)**, through OpenTabletDriver. The same
+  route also works on Linux Wayland. Releases now include a Windows `.zip` and a
+  universal macOS `Tablet Mapper.app` with its icon.
+- "Re-apply at login" on Windows (registry Run entry) and macOS (LaunchAgent).
+- Discovered tablets are shown as cards with their tools and current mapping;
+  click one to configure it. Plugging tablets or monitors in or out is detected
+  automatically.
+- "Apply will map <tablet> ➡ <monitor>" summary, marked "(already active)" when nothing would change.
+- New app icon.
+- Upgraded the GUI library to egui/eframe 0.38 (needs Rust 1.95+).
 - Theme option: System (follows the desktop's light/dark setting), Light or Dark.
 - Softer colours: charcoal and warm-paper backgrounds, plus a choice of muted accents
   (Sage, Ocean, Dusk, Sand) that also colour the on-screen markers.

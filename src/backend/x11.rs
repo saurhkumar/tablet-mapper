@@ -112,6 +112,10 @@ impl X11Backend {
 }
 
 impl Backend for X11Backend {
+    fn name(&self) -> &'static str {
+        "X11"
+    }
+
     fn desktop(&self) -> Result<Rect> {
         let g = self.conn.get_geometry(self.root).map_err(ctx("desktop size"))?.reply().map_err(ctx("desktop size"))?;
         Ok(Rect { x: 0.0, y: 0.0, w: g.width as f64, h: g.height as f64 })

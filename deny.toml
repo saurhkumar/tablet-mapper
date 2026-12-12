@@ -2,19 +2,19 @@
 # https://embarkstudios.github.io/cargo-deny/
 
 [graph]
-targets = ["x86_64-unknown-linux-gnu"]
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+]
 
 # Known security problems (RustSec advisory database).
 [advisories]
 version = 2
 yanked = "deny"
 # Add an advisory id here only with a comment saying why it does not affect us.
-ignore = [
-    # ttf-parser is unmaintained (not a vulnerability). It only reads the fonts
-    # bundled inside egui, never user files. Remove once eframe/egui is upgraded
-    # past it (needs a newer Rust than 1.88).
-    { id = "RUSTSEC-2026-0192", reason = "unmaintained only; reads bundled fonts; fixed by future egui upgrade" },
-]
+ignore = []
 
 # Only licenses that allow free use and redistribution.
 [licenses]
@@ -26,7 +26,6 @@ allow = [
     "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",
     "BSD-3-Clause",
-    "BSL-1.0",
     "ISC",
     "0BSD",
     "Zlib",

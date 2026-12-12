@@ -1,5 +1,9 @@
 //! Tablet Mapper: map a pen tablet to one monitor, or all of them.
 
+// Windows: a window app, so no console window opens next to it.
+// Command-line use re-attaches to the calling console (see `attach_console`).
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod actions;
 mod backend;
 mod config;
@@ -29,6 +33,9 @@ Usage:
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if !args.is_empty() {
+        attach_console();
+    }
     let result = match args.first().map(String::as_str) {
         None => gui::run(),
         Some("-h" | "--help") => {
@@ -54,15 +61,35 @@ fn main() -> ExitCode {
     }
 }
 
-fn warn_if_wayland() {
-    if backend::is_wayland_session() {
-        eprintln!("warning: Wayland session detected; mapping currently only works on X11.");
+/// Windows: print to the console the command was typed in.
+#[cfg(windows)]
+fn attach_console() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn AttachConsole(process_id: u32) -> i32;
+    }
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    // SAFETY: plain Win32 call with a constant argument; failure (no parent
+    // console) is harmless and simply means output goes nowhere.
+    unsafe {
+        AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
+#[cfg(not(windows))]
+fn attach_console() {}
+
+fn warn_if_wayland(b: &dyn backend::Backend) {
+    if backend::is_wayland_session() && b.name() == "X11" {
+        eprintln!(
+            "warning: Wayland session: X11 mapping has no effect here. Install OpenTabletDriver, or log in with Xorg."
+        );
     }
 }
 
 fn list() -> Result<(), String> {
-    warn_if_wayland();
     let b = backend::open()?;
+    warn_if_wayland(b.as_ref());
     let tablets = b.tablets()?;
     println!("Tablets:");
     if tablets.is_empty() {
@@ -95,14 +122,13 @@ fn identify() -> Result<(), String> {
 }
 
 fn apply_saved() -> Result<(), String> {
-    warn_if_wayland();
     let b = backend::open()?;
+    warn_if_wayland(b.as_ref());
     println!("{}", actions::apply(b.as_ref(), &Config::load())?);
     Ok(())
 }
 
 fn map(args: &[String]) -> Result<(), String> {
-    warn_if_wayland();
     let mut target = None;
     let mut cfg = Config::load();
     cfg.keep_aspect = true;
@@ -117,6 +143,7 @@ fn map(args: &[String]) -> Result<(), String> {
     }
     let target = target.ok_or("--map needs a target: all, a monitor name, or a number")?;
     let b = backend::open()?;
+    warn_if_wayland(b.as_ref());
     cfg.target = actions::parse_target(&target, &b.monitors()?)?;
     // Store the exact tablet name, so --apply-saved finds it again.
     let tablets = b.tablets()?;

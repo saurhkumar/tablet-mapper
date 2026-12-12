@@ -88,9 +88,16 @@ The automated checks handle known problems. When you review, focus on what they 
   code on build machines or on users' computers. Read every line.
 - **Code that runs commands, downloads things, or touches files** outside
   `~/.config/tablet-mapper` and `~/.config/autostart` (for example
-  `std::process::Command` or network calls). The only commands this app runs are
-  two fixed, read-only queries in `src/theme.rs` that read the desktop's light or
-  dark setting (`dbus-send` and `gsettings`). Anything else needs a very good reason.
+  `std::process::Command` or network calls). The only commands this app runs are:
+  - `src/theme.rs`: two fixed, read-only queries for the desktop's light or dark
+    setting (`dbus-send` and `gsettings`, Linux only);
+  - `src/backend/otd.rs`: OpenTabletDriver's console program, with the fixed commands
+    `gettablets`, `listdisplays`, `getareas`, `maptodisplayindex` and `setdisplayarea`;
+  - `src/config.rs`: Windows' `reg.exe`, to add or remove the login entry.
+
+  Anything else needs a very good reason. Also look closely at any change to *where*
+  the OpenTabletDriver program is looked for (`candidates()` in `otd.rs`), because it
+  decides which program gets run.
 - **Unreadable content:** binary files, long encoded strings, minified code, or
   odd Unicode characters. Ask for a readable version, or decline.
 - **A change bigger than its description.** "Fix typo" shouldn't touch 40 files.

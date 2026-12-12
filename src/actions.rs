@@ -13,13 +13,15 @@ pub enum MappedTo {
     Monitor(usize),
     /// Some other area (set by another tool, or rotated).
     Custom,
+    /// Could not be read.
+    Unknown,
 }
 
 /// Name the area a tablet points at. A region inside one monitor counts as
 /// that monitor (it may be letterboxed by "keep aspect ratio").
 pub fn describe_mapping(region: Option<Rect>, desktop: Rect, monitors: &[Monitor]) -> MappedTo {
     const SLACK: f64 = 2.0; // pixels of rounding error to allow
-    let Some(r) = region else { return MappedTo::Custom };
+    let Some(r) = region else { return MappedTo::Unknown };
     let inside = |m: &Rect| {
         r.x >= m.x - SLACK && r.y >= m.y - SLACK && r.x + r.w <= m.x + m.w + SLACK && r.y + r.h <= m.y + m.h + SLACK
     };
@@ -39,6 +41,7 @@ pub fn mapping_label(mapped: MappedTo, monitors: &[Monitor]) -> String {
         MappedTo::All => "All monitors".into(),
         MappedTo::Monitor(i) => monitors.get(i).map_or("Monitor".into(), |m| format!("Monitor {} · {}", i + 1, m.name)),
         MappedTo::Custom => "Custom area".into(),
+        MappedTo::Unknown => "Unknown".into(),
     }
 }
 
@@ -134,7 +137,7 @@ mod tests {
     fn odd_area_is_custom() {
         let r = Rect { x: 3000.0, y: 0.0, w: 2000.0, h: 1000.0 };
         assert_eq!(describe_mapping(Some(r), DESKTOP, &monitors()), MappedTo::Custom);
-        assert_eq!(describe_mapping(None, DESKTOP, &monitors()), MappedTo::Custom);
+        assert_eq!(describe_mapping(None, DESKTOP, &monitors()), MappedTo::Unknown);
     }
 
     #[test]
