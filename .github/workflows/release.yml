@@ -1,9 +1,11 @@
 # Push a tag like v0.2.0 to build and publish a GitHub Release with:
-#   tablet-mapper-<version>-linux-x86_64.tar.gz   (standalone binary + installer)
-#   tablet-mapper_<version>_amd64.deb
-#   tablet-mapper-<version>-windows-x86_64.zip    (tablet-mapper.exe)
-#   tablet-mapper-<version>-macos-universal.zip   (Tablet Mapper.app, Intel + Apple Silicon)
-#   SHA256SUMS                                     (checksums of all of the above)
+#   tablet-mapper-linux-x86_64.tar.gz   (standalone binary + installer)
+#   tablet-mapper-linux-amd64.deb
+#   tablet-mapper-windows-x86_64.zip    (tablet-mapper.exe)
+#   tablet-mapper-macos-universal.zip   (Tablet Mapper.app, Intel + Apple Silicon)
+#   SHA256SUMS                           (checksums of all of the above)
+# File names carry no version, so the README can link to
+# releases/latest/download/<file> and those links never go stale.
 # Every file also gets a signed build-provenance attestation, so anyone can
 # check it was built by this workflow from this repository:
 #   gh attestation verify <file> --repo <owner>/tablet-mapper
@@ -34,8 +36,7 @@ jobs:
         run: cargo build --release --locked
       - name: Package tarball
         run: |
-          VERSION=$(grep -m1 '^version' Cargo.toml | cut -d '"' -f2)
-          DIR=tablet-mapper-$VERSION-linux-x86_64
+          DIR=tablet-mapper-linux-x86_64
           mkdir -p "$DIR" dist
           cp target/release/tablet-mapper install.sh README.md LICENSE "$DIR/"
           mkdir -p "$DIR/packaging"
@@ -44,7 +45,7 @@ jobs:
       - name: Package .deb
         run: |
           cargo install cargo-deb --locked --version 3.8.0
-          cargo deb --no-build --output dist/
+          cargo deb --no-build --output dist/tablet-mapper-linux-amd64.deb
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux
@@ -66,8 +67,7 @@ jobs:
       - name: Package zip
         shell: pwsh
         run: |
-          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-          $dir = "tablet-mapper-$version-windows-x86_64"
+          $dir = "tablet-mapper-windows-x86_64"
           New-Item -ItemType Directory -Force -Path $dir, dist | Out-Null
           Copy-Item target/release/tablet-mapper.exe, README.md, LICENSE -Destination $dir
           Compress-Archive -Path $dir -DestinationPath "dist/$dir.zip"
@@ -109,7 +109,7 @@ jobs:
             rsvg-convert -w $((size * 2)) -h $((size * 2)) packaging/tablet-mapper.svg -o "$ICONSET/icon_${size}x${size}@2x.png"
           done
           iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/tablet-mapper.icns"
-          ditto -c -k --keepParent "$APP" "dist/tablet-mapper-$VERSION-macos-universal.zip"
+          ditto -c -k --keepParent "$APP" "dist/tablet-mapper-macos-universal.zip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos

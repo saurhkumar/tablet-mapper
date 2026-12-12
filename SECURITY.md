@@ -22,7 +22,7 @@ signed build-provenance attestation. To check a file you downloaded, install the
 [GitHub CLI](https://cli.github.com) and run:
 
 ```sh
-gh attestation verify tablet-mapper-0.1.0-linux-x86_64.tar.gz --repo saurhkumar/tablet-mapper
+gh attestation verify tablet-mapper-linux-x86_64.tar.gz --repo saurhkumar/tablet-mapper
 ```
 
 The `SHA256SUMS` file on each release lets you check the download wasn't damaged

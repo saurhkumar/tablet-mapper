@@ -71,17 +71,19 @@ Got it working on another tablet? Please open an issue or pull request to add it
 
 ## Install
 
-Pick your system. Downloads are on the **[Releases page](../../releases)**.
+Pick your system. Each download link always gets the newest version. All files, with
+checksums, are on the **[Releases page](https://github.com/saurhkumar/tablet-mapper/releases/latest)**.
 
 | 🐧 [Linux](#linux) | 🪟 [Windows](#windows) | 🍎 [macOS](#macos) |
 |---|---|---|
 
 ### Linux
 
-1. Download `tablet-mapper_<version>_amd64.deb` (Ubuntu, Debian, Mint, Pop!_OS) and run:
+1. Download **[tablet-mapper-linux-amd64.deb](https://github.com/saurhkumar/tablet-mapper/releases/latest/download/tablet-mapper-linux-amd64.deb)**
+   (Ubuntu, Debian, Mint, Pop!_OS), then in the folder you saved it to, run:
 
    ```sh
-   sudo apt install ./tablet-mapper_<version>_amd64.deb
+   sudo apt install ./tablet-mapper-linux-amd64.deb
    ```
 
 2. Open **Tablet Mapper** from your applications menu.
@@ -89,9 +91,13 @@ Pick your system. Downloads are on the **[Releases page](../../releases)**.
 <details>
 <summary><b>Other Linux distributions, or no sudo</b></summary>
 
+Download **[tablet-mapper-linux-x86_64.tar.gz](https://github.com/saurhkumar/tablet-mapper/releases/latest/download/tablet-mapper-linux-x86_64.tar.gz)**, or
+do everything in a terminal:
+
 ```sh
-tar xzf tablet-mapper-<version>-linux-x86_64.tar.gz
-cd tablet-mapper-<version>-linux-x86_64
+curl -LO https://github.com/saurhkumar/tablet-mapper/releases/latest/download/tablet-mapper-linux-x86_64.tar.gz
+tar xzf tablet-mapper-linux-x86_64.tar.gz
+cd tablet-mapper-linux-x86_64
 ./install.sh
 ```
 
@@ -119,8 +125,8 @@ out, click the gear icon ⚙ on the login screen, and choose **"Ubuntu on Xorg"*
 
 1. Install and start [OpenTabletDriver] by following its Windows guide. Check that
    your pen moves the cursor.
-2. Download `tablet-mapper-<version>-windows-x86_64.zip`, unzip it, and run
-   `tablet-mapper.exe`.
+2. Download **[tablet-mapper-windows-x86_64.zip](https://github.com/saurhkumar/tablet-mapper/releases/latest/download/tablet-mapper-windows-x86_64.zip)**,
+   unzip it, and run `tablet-mapper.exe`.
 
 <details>
 <summary><b>"Windows protected your PC" warning</b></summary>
@@ -135,8 +141,8 @@ genuine, see [Security](#security).
 
 1. Install and start [OpenTabletDriver] by following its macOS guide. Check that
    your pen moves the cursor.
-2. Download `tablet-mapper-<version>-macos-universal.zip`, unzip it, and move
-   **Tablet Mapper.app** to *Applications*.
+2. Download **[tablet-mapper-macos-universal.zip](https://github.com/saurhkumar/tablet-mapper/releases/latest/download/tablet-mapper-macos-universal.zip)**
+   (Intel and Apple Silicon), unzip it, and move **Tablet Mapper.app** to *Applications*.
 3. The first time, **right-click the app → Open → Open**.
 
 <details>
@@ -315,7 +321,9 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-GitHub Actions then builds the `.tar.gz` and `.deb` files and attaches them to a new release.
+GitHub Actions then builds the Linux `.tar.gz` and `.deb`, the Windows `.zip` and the macOS
+`.zip`, and attaches them to a new release with `SHA256SUMS`. The download links in
+[Install](#install) point at the newest release, so they need no update.
 
 ## Security
 
@@ -324,7 +332,7 @@ GitHub Actions then builds the `.tar.gz` and `.deb` files and attaches them to a
   a `SHA256SUMS` file. To confirm a file was built by this repository's CI:
 
   ```sh
-  gh attestation verify tablet-mapper-0.1.0-linux-x86_64.tar.gz --repo saurhkumar/tablet-mapper
+  gh attestation verify tablet-mapper-linux-x86_64.tar.gz --repo saurhkumar/tablet-mapper
   ```
 
 - **How changes are checked:** every pull request needs the maintainer's approval
